@@ -210,3 +210,11 @@ def test_pandera_schema_classifies_text_and_negative():
     neg.loc[5, "close"] = -1.0
     rn = validate_single(neg)
     assert rn["stats"]["invalid_value_cells"].get("close") == 1
+
+
+def test_duplicate_panel_pairs_are_blocking(good_panel):
+    duplicate = pd.concat([good_panel, good_panel.iloc[[0]]], ignore_index=True)
+    report = validate_cross(duplicate)
+    assert report["usable"] is False
+    assert report["stats"]["duplicate_pairs"] >= 2
+    assert any("重复的 (date,instrument)" in e for e in report["errors"])

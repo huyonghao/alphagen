@@ -71,3 +71,28 @@ def test_upload_oversized_rejected(tmp_path, monkeypatch):
     assert "上限" in r.json()["detail"]
     # 无残留临时文件
     assert not list(tmp_path.glob("__uploading__*"))
+
+
+def test_resolve_data_path_rejects_arbitrary_absolute_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_mod, "DATA_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(main_mod, "DEMO_DIR", tmp_path / "demo")
+    outside = tmp_path / "secret.csv"
+    outside.write_text("secret", encoding="utf-8")
+    try:
+        main_mod._resolve_data_path(str(outside))
+    except Exception as exc:
+        assert getattr(exc, "status_code", None) == 403
+    else:
+        raise AssertionError("arbitrary absolute paths must be rejected")
+
+
+def test_resolve_data_path_accepts_file_inside_data_dir(tmp_path, monkeypatch):
+    uploads = tmp_path / "uploads"
+    demo = tmp_path / "demo"
+    uploads.mkdir()
+    demo.mkdir()
+    monkeypatch.setattr(main_mod, "DATA_DIR", uploads)
+    monkeypatch.setattr(main_mod, "DEMO_DIR", demo)
+    data_file = uploads / "ok.csv"
+    data_file.write_text("date,open", encoding="utf-8")
+    assert main_mod._resolve_data_path(str(data_file)) == data_file.resolve()

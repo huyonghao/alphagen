@@ -37,12 +37,22 @@ config_store.apply_to_env()
 
 app = FastAPI(title="AlphaGen Studio API", version="1.0.0")
 
+# 生产环境通过 ALPHAGEN_CORS_ORIGINS 显式配置前端来源，逗号分隔。
+# 默认仅允许本机开发地址，避免将带凭据的 API 暴露给任意网站。
+_CORS_ORIGINS = [
+    item.strip()
+    for item in os.getenv(
+        "ALPHAGEN_CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    ).split(",")
+    if item.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
 DATA_DIR = REPO_ROOT / "data_uploads"
@@ -151,16 +161,26 @@ def _resolve_data_path(name: str) -> Path:
             return demo
         demo = _ensure_demo_data()
         return demo
-    p = Path(name)
-    if p.is_absolute() and p.exists():
-        return p
-    candidate = DATA_DIR / name
-    if candidate.exists():
-        return candidate
-    candidate2 = DEMO_DIR / name
-    if candidate2.exists():
-        return candidate2
-    raise HTTPException(404, f"数据文件不存在: {name}")
+    requested = Path(name).expanduser()
+    roots = (DATA_DIR.resolve(), DEMO_DIR.resolve())
+
+    # 兼容绝对路径，但只允许读取 data_uploads / demo 目录内的文件。
+    candidates = [requested] if requested.is_absolute() else [
+        DATA_DIR / requested,
+        DEMO_DIR / requested,
+    ]
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            continue
+        if not resolved.is_file():
+            continue
+        if any(resolved == base or base in resolved.parents for base in roots):
+            return resolved
+
+    raise HTTPException(403 if requested.is_absolute() else 404,
+                        "数据文件不存在或路径不在允许的数据目录内")
 
 
 def _ensure_demo_data() -> Path:

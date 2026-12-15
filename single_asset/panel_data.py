@@ -59,10 +59,22 @@ class PanelData:
             raise ValueError(
                 "横截面模式需要 long 格式数据，含列: date,instrument,open,high,low,close,volume"
             )
-        df["date"] = pd.to_datetime(df["date"])
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
         df["instrument"] = df["instrument"].astype(str)
+        if df["date"].isna().any():
+            raise ValueError("面板 date 列包含无法解析的日期")
+        duplicate_mask = df.duplicated(subset=["date", "instrument"], keep=False)
+        if duplicate_mask.any():
+            examples = df.loc[duplicate_mask, ["date", "instrument"]].head(5)
+            detail = ", ".join(
+                f"({row.date}, {row.instrument})" for row in examples.itertuples(index=False)
+            )
+            raise ValueError(
+                f"发现重复的 (date, instrument) 记录（{int(duplicate_mask.sum())} 行），"
+                f"请先去重；示例：{detail}"
+            )
         df = df.dropna(subset=["open", "high", "low", "close", "volume"])
-        df = df.sort_values(["date", "instrument"])
+        df = df.sort_values(["instrument", "date"], kind="stable")
 
         self._features: List[FeatureType] = list(features) if features is not None else DEFAULT_FEATURES
         self.max_backtrack_days = max_backtrack_days

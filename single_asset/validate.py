@@ -272,10 +272,15 @@ def validate_cross(df: pd.DataFrame) -> Dict[str, Any]:
         warnings.append(f"有效交易日 {n_dates} 个偏少（建议 ≥ {RECOMMENDED_ROWS}）")
 
     # (date, instrument) 重复
-    n_dup = int(vdt.astype(str).str.cat(vinstr, sep="|").duplicated().sum())
+    pair_keys = pd.DataFrame({"date": dt, "instrument": instr})
+    duplicate_mask = pair_keys.duplicated(subset=["date", "instrument"], keep=False)
+    n_dup = int(duplicate_mask.sum())
     stats["duplicate_pairs"] = n_dup
     if n_dup:
-        warnings.append(f"有 {n_dup} 条重复的 (date,instrument) 记录，面板对齐时后者会覆盖前者，请去重")
+        errors.append(
+            f"存在 {n_dup} 行重复的 (date,instrument) 记录；"
+            "面板张量赋值会覆盖重复记录，请先明确去重规则后再导入"
+        )
 
     # 面板稀疏度：实际有效单元格 / (日期数 × 标的数)
     cells = n_dates * n_instr
