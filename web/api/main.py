@@ -630,6 +630,36 @@ def data_preview(name: str = "", rows: int = 30):
 # 4. 训练任务（异步子进程 + 进度日志）
 # ===========================================================================
 TASKS: Dict[str, Dict[str, Any]] = {}
+TASKS_LOCK = threading.RLock()
+
+
+def _task_limits() -> tuple[int, int]:
+    """读取任务资源上限；默认最多 1 个训练任务，单任务最长 6 小时。
+
+    timeout=0 表示禁用运行时限（仅建议本地调试使用）。
+    """
+    try:
+        max_concurrent = max(1, int(os.getenv("ALPHAGEN_MAX_CONCURRENT_TASKS", "1")))
+    except (TypeError, ValueError):
+        max_concurrent = 1
+    try:
+        timeout_seconds = max(0, int(os.getenv("ALPHAGEN_TASK_TIMEOUT_SECONDS", "21600")))
+    except (TypeError, ValueError):
+        timeout_seconds = 21600
+    return max_concurrent, timeout_seconds
+
+
+def _active_task_count() -> int:
+    """queued 与 running 都占用并发名额，避免排队线程无限增长。"""
+    return sum(1 for task in TASKS.values() if task.get("status") in ("queued", "running"))
+
+
+def _start_task_thread(task_id: str, cmd: List[str], env_overrides: Dict[str, str]):
+    thread = threading.Thread(
+        target=_run_task, args=(task_id, cmd, env_overrides), daemon=True,
+    )
+    thread.start()
+    return thread
 
 
 def _restore_tasks():
@@ -875,6 +905,26 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
         )
         task["pid"] = proc.pid
+        _, timeout_seconds = _task_limits()
+        watchdog_done = threading.Event()
+        timeout_state = {"expired": False}
+
+        def _watchdog():
+            if timeout_seconds <= 0 or watchdog_done.wait(timeout_seconds):
+                return
+            timeout_state["expired"] = True
+            task["timed_out"] = True
+            task["timeout_seconds"] = timeout_seconds
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+
+        watchdog = threading.Thread(target=_watchdog, daemon=True)
+        watchdog.start()
         lines = []
         entries = []  # 结构化日志条目（级别/时间戳/阶段/耗时），供前端着色
         with open(log_path, "w") as lf:
@@ -898,14 +948,19 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                         if a.isdigit() and b.isdigit() and int(b) > 0:
                             task["progress"] = min(100, round(int(a) / int(b) * 100, 1))
         rc = proc.wait()
+        watchdog_done.set()
+        watchdog.join(timeout=0.2)
         task["returncode"] = rc
         # 竞态防护：train_stop 可能已把状态置为 stopped 并设 stop_requested。
         # 子进程收到 SIGTERM 后 wait() 返回，此处不得再用 rc 覆盖 stopped。
         if task.get("stop_requested"):
             task["status"] = "stopped"
+        elif timeout_state["expired"]:
+            task["status"] = "timeout"
+            task["error"] = f"训练任务超过 {timeout_seconds} 秒运行时限，已终止"
         else:
             task["status"] = "done" if rc == 0 else "failed"
-        if rc != 0 and not task.get("stop_requested"):
+        if rc != 0 and not task.get("stop_requested") and not timeout_state["expired"]:
             # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
             # 避免只拿到 "exit code 1" 这类无诊断价值的信息
             err_line = f"exit code {rc}"
@@ -944,12 +999,22 @@ def train_start(req: TrainRequest):
         "log": [],
         "created_at": datetime.now().isoformat(),
     }
-    TASKS[task_id] = task
-    (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
     env_overrides = _param_env(req.method, req.params)
-    t = threading.Thread(target=_run_task, args=(task_id, cmd, env_overrides), daemon=True)
-    t.start()
-    return {"ok": True, "task_id": task_id, "command": task["command"]}
+    max_concurrent, timeout_seconds = _task_limits()
+    with TASKS_LOCK:
+        active = _active_task_count()
+        if active >= max_concurrent:
+            raise HTTPException(429, {
+                "detail": "训练任务数量已达到并发上限",
+                "active_tasks": active,
+                "max_concurrent_tasks": max_concurrent,
+            })
+        TASKS[task_id] = task
+        (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
+        _start_task_thread(task_id, cmd, env_overrides)
+    return {"ok": True, "task_id": task_id, "command": task["command"],
+            "resource_limits": {"max_concurrent_tasks": max_concurrent,
+                                "timeout_seconds": timeout_seconds}}
 
 
 @app.get("/api/train/list")

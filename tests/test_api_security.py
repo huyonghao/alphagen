@@ -119,3 +119,56 @@ def test_api_key_middleware_accepts_bearer_and_keeps_health_public(monkeypatch):
 def test_api_key_middleware_is_optional_for_local_development(monkeypatch):
     monkeypatch.delenv("ALPHAGEN_API_KEY", raising=False)
     assert client.get("/api/catalog").status_code == 200
+
+
+def test_task_limits_have_safe_defaults(monkeypatch):
+    monkeypatch.delenv("ALPHAGEN_MAX_CONCURRENT_TASKS", raising=False)
+    monkeypatch.delenv("ALPHAGEN_TASK_TIMEOUT_SECONDS", raising=False)
+    assert main_mod._task_limits() == (1, 21600)
+
+
+def test_task_limits_reject_invalid_values_and_clamp(monkeypatch):
+    monkeypatch.setenv("ALPHAGEN_MAX_CONCURRENT_TASKS", "not-a-number")
+    monkeypatch.setenv("ALPHAGEN_TASK_TIMEOUT_SECONDS", "-10")
+    assert main_mod._task_limits() == (1, 0)
+
+
+def test_train_start_rejects_when_concurrency_limit_reached(monkeypatch):
+    """queued 任务也计入配额，避免快速重复点击无限创建线程。"""
+    original_tasks = main_mod.TASKS.copy()
+    main_mod.TASKS.clear()
+    monkeypatch.setenv("ALPHAGEN_MAX_CONCURRENT_TASKS", "1")
+    monkeypatch.setattr(main_mod, "_build_command", lambda *_: ["python", "-c", "pass"])
+    monkeypatch.setattr(main_mod, "_param_env", lambda *_: {})
+
+    monkeypatch.setattr(main_mod, "_start_task_thread", lambda *_: None)
+    try:
+        first = client.post("/api/train/start", json={"method": "gp", "params": {}})
+        assert first.status_code == 200
+        second = client.post("/api/train/start", json={"method": "gp", "params": {}})
+        assert second.status_code == 429
+        assert second.json()["detail"]["max_concurrent_tasks"] == 1
+    finally:
+        main_mod.TASKS.clear()
+        main_mod.TASKS.update(original_tasks)
+
+
+def test_training_task_timeout_terminates_child_process(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setenv("ALPHAGEN_TASK_TIMEOUT_SECONDS", "1")
+    monkeypatch.setattr(main_mod, "TASKS_DIR", tmp_path)
+    task_id = "timeout-test"
+    main_mod.TASKS[task_id] = {"id": task_id, "status": "queued", "progress": 0}
+    try:
+        main_mod._run_task(
+            task_id,
+            [sys.executable, "-c", "import time; print('started', flush=True); time.sleep(10)"],
+            {},
+        )
+        task = main_mod.TASKS[task_id]
+        assert task["status"] == "timeout"
+        assert task["timed_out"] is True
+        assert task["timeout_seconds"] == 1
+    finally:
+        main_mod.TASKS.pop(task_id, None)
