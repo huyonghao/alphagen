@@ -82,6 +82,34 @@ def test_aliases_normalized():
     assert (out["turnover_rate"] == 2.0).all()
 
 
+
+def test_panel_derived_return_and_turnover_are_grouped_by_instrument():
+    rows = []
+    for inst, prices, volumes in [
+        ("A", [10.0, 11.0, 12.1], [100.0, 200.0, 300.0]),
+        ("B", [1000.0, 900.0, 990.0], [1000.0, 1000.0, 1000.0]),
+    ]:
+        for date, close, volume in zip(pd.date_range("2023-01-01", periods=3), prices, volumes):
+            rows.append({"date": date, "instrument": inst, "open": close,
+                         "high": close + 1, "low": close - 1,
+                         "close": close, "volume": volume})
+    out = _normalize_columns(pd.DataFrame(rows).sample(frac=1, random_state=7))
+    for inst, expected_returns in {"A": [0.0, 0.1, 0.1], "B": [0.0, -0.1, 0.1]}.items():
+        part = out[out.instrument == inst].sort_values("date")
+        np.testing.assert_allclose(part["return"].to_numpy(), expected_returns, atol=1e-6)
+    # Each instrument's first volume ratio is 1, independent of the other instrument.
+    for inst in ("A", "B"):
+        part = out[out.instrument == inst].sort_values("date")
+        assert part["turnover_rate"].iloc[0] == 1.0
+
+
+def test_single_asset_temporal_fields_are_derived_after_sorting():
+    frame = _frame(n=5).iloc[[2, 0, 4, 1, 3]].copy()
+    data = SingleAssetData(frame, max_backtrack_days=1, max_future_days=1)
+    close = data.data[:, int(FeatureType.CLOSE), 0].cpu().numpy()
+    returns = data.data[:, int(FeatureType.RETURN), 0].cpu().numpy()
+    np.testing.assert_allclose(returns[1:], close[1:] / close[:-1] - 1.0, atol=1e-6)
+
 def test_single_asset_exposes_11_channels():
     data = SingleAssetData(_frame(), max_backtrack_days=10, max_future_days=10)
     assert data.data.shape[1] == 11, "数据张量应暴露 11 个特征通道"
@@ -189,3 +217,46 @@ def test_catalog_has_atr_presets():
     assert any("ATR" in n for n in names), "catalog 应提供 ATR 一键模板"
     exprs = {p["expr"] for p in EXPRESSION_PRESETS}
     assert "Mean($tr,14)" in exprs
+
+
+def test_panel_derived_return_and_turnover_are_grouped_and_time_sorted():
+    """无序 long 面板应先排序，再逐标的派生收益与量比，不得跨标的串接。"""
+    rows = []
+    for inst, base, vol in [("A", 10.0, 100.0), ("B", 1000.0, 1000.0)]:
+        for day in range(1, 5):
+            close = base * day
+            rows.append({
+                "date": f"2022-01-0{day}", "instrument": inst,
+                "open": close, "high": close + 1, "low": close - 1,
+                "close": close, "volume": vol * day,
+            })
+    # 故意打乱输入顺序，验证派生计算不依赖文件行序。
+    frame = pd.DataFrame(rows).sample(frac=1, random_state=7).reset_index(drop=True)
+    out = _normalize_columns(frame)
+    for _, group in out.groupby("instrument", sort=False):
+        np.testing.assert_allclose(group["return"].to_numpy(), [0.0, 1.0, 0.5, 1.0 / 3.0])
+        # rolling mean 的量比代理在各自标的内部计算，前四期分别为 1, 4/3, 1.5, 1.6。
+        np.testing.assert_allclose(group["turnover_rate"].to_numpy(), [1.0, 4/3, 1.5, 1.6])
+
+
+def test_dates_property_uses_effective_sample_coordinates():
+    frame = _frame(n=40)
+    data = SingleAssetData(frame, max_backtrack_days=5, max_future_days=3)
+    assert len(data.dates) == data.n_days
+    expected = pd.DatetimeIndex(pd.to_datetime(frame["date"]).iloc[5:5 + data.n_days])
+    expected = expected.rename("date")
+    pd.testing.assert_index_equal(pd.DatetimeIndex(data.dates), expected)
+    sliced = data[4:9]
+    assert len(sliced.dates) == sliced.n_days == 5
+    pd.testing.assert_index_equal(pd.DatetimeIndex(sliced.dates), expected[4:9])
+
+
+def test_panel_dates_property_uses_effective_sample_coordinates():
+    frame = _frame(n=40)
+    panel = pd.concat([frame.assign(instrument="A"), frame.assign(instrument="B")], ignore_index=True)
+    data = PanelData(panel, max_backtrack_days=5, max_future_days=3)
+    expected = pd.DatetimeIndex(pd.to_datetime(frame["date"]).iloc[5:5 + data.n_days])
+    pd.testing.assert_index_equal(pd.DatetimeIndex(data.dates), expected)
+    sliced = data[4:9]
+    assert len(sliced.dates) == sliced.n_days == 5
+    pd.testing.assert_index_equal(pd.DatetimeIndex(sliced.dates), expected[4:9])

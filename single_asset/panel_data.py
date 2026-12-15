@@ -51,6 +51,9 @@ class PanelData:
     ) -> None:
         df = df.copy()
         df.columns = [str(c).strip().lower() for c in df.columns]
+        # 面板字段必须先识别并规范标的列，归一化器才能按标的派生时序字段。
+        df = df.rename(columns={c: "instrument" for c in df.columns
+                                if c in {"symbol", "ticker", "code", "asset"}})
         df = _normalize_columns(df)  # 归一化 OHLCV 列名、补 vwap
         if "date" not in df.columns or "instrument" not in df.columns:
             raise ValueError(
@@ -66,7 +69,7 @@ class PanelData:
         self.max_future_days = max_future_days
         self.device = device
 
-        dates = pd.Index(sorted(df["date"].unique()))
+        dates = pd.Index(sorted(df["date"].unique()), name="date")
         instrs = pd.Index(sorted(df["instrument"].unique()))
         self._dates = dates
         self._stock_ids = instrs
@@ -111,7 +114,9 @@ class PanelData:
 
     @property
     def dates(self):
-        return self._dates
+        # 与表达式结果的有效样本坐标一致，不暴露 buffer 日期。
+        start = self.max_backtrack_days
+        return self._dates[start:start + self.n_days]
 
     def __getitem__(self, slc: slice) -> "PanelData":
         """按有效交易日坐标切片，连同回看/前视 buffer 一起切（与 SingleAssetData 一致）。"""

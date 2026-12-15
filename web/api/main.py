@@ -200,7 +200,9 @@ def _make_parser():
     return ExpressionParser(
         _all_operators(),
         ignore_case=True,
-        non_positive_time_deltas_allowed=True,
+        # 用户提交的因子表达式禁止 Ref(x, -h) 等前视引用；
+        # 训练目标的未来收益由内部代码直接构造，不经过此用户解析器。
+        non_positive_time_deltas_allowed=False,
         additional_operator_mapping={"Max": [Greater], "Min": [Less], "Delta": [Sub]},
     )
 
@@ -319,8 +321,10 @@ def evaluate_expression(req: EvaluateRequest):
                              max_future_days=max(30, req.target_horizon + 5),
                              device=torch.device("cpu"))
         dates = data_all.dates
-        end_idx = int(dates.searchsorted(req.train_end)) if req.train_end else data_all.n_days
+        end_idx = int(dates.searchsorted(req.train_end, side="right")) if req.train_end else data_all.n_days
+        # 目标是未来 target_horizon 日收益；purge 训练尾部，防止标签跨过 train_end。
         end_idx = max(end_idx, 60)
+        end_idx = max(0, end_idx - req.target_horizon)
         data = data_all[:end_idx]
         if data.n_days < 30:
             raise ValueError(f"训练区间数据过短({data.n_days}天)，请把训练截止日调后")

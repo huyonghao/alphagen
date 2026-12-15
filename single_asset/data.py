@@ -63,10 +63,19 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
     """
     if "amount" not in df.columns:
         df["amount"] = df["close"] * df["volume"]
+    # 在 _normalize_columns 中已按日期排序；横截面派生必须逐标的独立计算。
     if "return" not in df.columns:
-        df["return"] = df["close"].pct_change().fillna(0.0)
+        if "instrument" in df.columns:
+            df["return"] = df.groupby("instrument", sort=False)["close"].pct_change().fillna(0.0)
+        else:
+            df["return"] = df["close"].pct_change().fillna(0.0)
     if "turnover_rate" not in df.columns:
-        base = df["volume"].rolling(20, min_periods=1).mean().replace(0, np.nan)
+        if "instrument" in df.columns:
+            base = df.groupby("instrument", sort=False)["volume"].transform(
+                lambda values: values.rolling(20, min_periods=1).mean()
+            ).replace(0, np.nan)
+        else:
+            base = df["volume"].rolling(20, min_periods=1).mean().replace(0, np.nan)
         df["turnover_rate"] = (df["volume"] / base).fillna(0.0)
     if "adj_close" not in df.columns:
         df["adj_close"] = df["close"]
@@ -126,10 +135,18 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     missing = REQUIRED_OHLCV - set(df.columns)
     if missing:
         raise ValueError(f"CSV 缺少必要列: {missing}；现有列: {list(df.columns)}")
+    # 所有时序派生字段必须先按日期排序；横截面同日再按 instrument 稳定排序。
+    # 这样 return / rolling turnover / TR 都沿各标的真实时间轴计算。
+    if "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"], errors="raise")
+        sort_cols = ["date"] + (["instrument"] if "instrument" in df.columns else [])
+        df = df.sort_values(sort_cols, kind="mergesort").reset_index(drop=True)
+    else:
+        df = df.sort_index(kind="stable")
     # VWAP 缺失时用典型价近似（(H+L+C)/3），也可自行填真实成交额/成交量
     if "vwap" not in df.columns:
         df["vwap"] = (df["high"] + df["low"] + df["close"]) / 3.0
-    # 新增 4 个可选字段：派生或保留真实列
+    # 新增字段：派生或保留真实列
     df = _derive_fields(df)
     return df
 
@@ -206,7 +223,9 @@ class SingleAssetData:
 
     @property
     def dates(self):
-        return self._dates
+        # 对外日期坐标与表达式输出一致：仅返回剔除回看/前视 buffer 后的有效日期。
+        start = self.max_backtrack_days
+        return self._dates[start:start + self.n_days]
 
     def __getitem__(self, slc: slice) -> "SingleAssetData":
         """支持 data[start:stop] 的时间切片，接口与 StockData 对齐。"""

@@ -148,3 +148,28 @@ def test_train_dry_run_all_methods():
         d = r.json()
         assert d["dry_run"] is True
         assert "-m" in d["command"]
+
+
+def test_api_parser_rejects_future_reference():
+    """面向用户的 API 因子解析器必须拒绝 Ref(x,-h) 前视表达式。"""
+    from web.api.main import _make_parser
+    parser = _make_parser()
+    try:
+        parser.parse("Ref($close,-1)")
+    except Exception:
+        pass
+    else:
+        raise AssertionError("API parser accepted a future-looking Ref($close,-1)")
+    # 正向历史引用仍然允许。
+    parser.parse("Ref($close,1)")
+
+
+def test_expression_parser_rejects_future_reference():
+    """API 暴露给用户的表达式不允许读取未来 K 线。"""
+    from web.api.main import _make_parser
+    import pytest
+    from alphagen.data.parser import ExpressionParsingError
+    with pytest.raises(ExpressionParsingError):
+        _make_parser().parse("Ref($close,-1)")
+    # 正向历史引用仍可正常解析。
+    _make_parser().parse("Ref($close,1)")
