@@ -228,13 +228,20 @@ def run_gp_official(
     metric = "spearman" if rank_ic else "pearson"
     if getattr(ctx, "mode", "single") == "cross":
         def _daily_ic(y_true, y_pred, sample_weight):
+            y_true = np.asarray(y_true, dtype=float).reshape(-1)
+            y_pred = np.asarray(y_pred, dtype=float).reshape(-1)
+            wgt = np.asarray(sample_weight, dtype=float).reshape(-1)
+            # gplearn.make_fitness 构造时会用长度为 2 的哑数组自检函数返回值，
+            # 此时行数与训练分组不一致，直接返回 0 满足数值检查。
+            if y_true.size != groups.size:
+                return 0.0
             values = []
             for day in np.unique(groups):
                 m = groups == day
-                a = np.asarray(y_true)[m]
-                b = np.asarray(y_pred)[m]
-                wgt = np.asarray(sample_weight)[m]
-                ok = np.isfinite(a) & np.isfinite(b) & np.isfinite(wgt) & (wgt > 0)
+                a = y_true[m]
+                b = y_pred[m]
+                wgt_day = wgt[m]
+                ok = np.isfinite(a) & np.isfinite(b) & np.isfinite(wgt_day) & (wgt_day > 0)
                 if ok.sum() < 2:
                     continue
                 a, b = a[ok], b[ok]

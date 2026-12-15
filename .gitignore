@@ -16,3 +16,6 @@ web/frontend/.vite/
 web/frontend/tsconfig.tsbuildinfo
 web/api/__pycache__/
 web/api/demo/tasks/
+
+# 本地 Python 虚拟环境
+.venv/

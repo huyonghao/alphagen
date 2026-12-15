@@ -36,10 +36,10 @@
 |---|---|
 | 数据 | CSV / Parquet；单标的时序 + 横截面 long 面板双口径；导入即校验（pandera），脏数据在入口被拦截 |
 | 方法 | 保留 3 挖掘（RL/GP/LLM）+ 2 基线（Alpha158+LGBM/Naive）；移除 DSO/HARLA/独立 Alpha158（环境不兼容或已被覆盖） |
-| 依赖 | 全部换 Python 3.11 可用的官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），彻底移除冒牌 qlib |
+| 依赖 | 全部换 Python 3.15（最新稳定版）可用的最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），彻底移除冒牌 qlib |
 | 看板 | React + FastAPI 八页面，catalog 驱动前端动态渲染，参数零硬编码 |
 | 性能 | 坐标下降求解权重（19×）、纯 torch 秩次（13.5×）、求值缓存（1.6~1.85×）、滚动向量化（17~100×）等，详见 ARCHIVE 第 17 章 |
-| 测试 | 后端 296 项 pytest + 前端 49 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 354 项 pytest + 前端 49 项 vitest，前后端全覆盖契约守护 |
 
 > 完整决策脉络、性能实测、精简清单见 [ARCHIVE.md](ARCHIVE.md)。
 
@@ -59,11 +59,10 @@
 ```bash
 cd alphagen
 python -m pip install -r requirements.txt
-python -m pip install lightgbm==4.7.0   # Alpha158+LGBM 基线所需
 cd web/frontend && pnpm install          # 仅看板 / 前端测试需要
 ```
 
-Python 3.11。最小自检：`PYTHONPATH=. python -m single_asset.smoke_test`。
+Python 3.15（最新稳定版，依赖均为最新版）。最小自检：`PYTHONPATH=. python -m single_asset.smoke_test`。
 
 ### 命令行挖掘（任选其一）
 
@@ -108,7 +107,7 @@ Windows 脚本（`web/start.bat`）双击即用，会**全自动**处理环境�
 - **自动清端口**：启动前检测 8000 / 5173，被占用则 `taskkill` 掉占用进程再启动，无需手动处理。
 - **不闪退**：缺 Python 时给出明确提示并停留；后端/前端各开一个窗口显示实时日志，关闭这两个窗口即停止服务。访问地址与上面相同。
 
-前置条件：需先装好 **Python 3.9+**（勾选 Add Python to PATH）与 **Node.js 20+**；这两个运行时本身无法脚本自动安装，其余依赖全自动。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
+前置条件：需先装好 **Python 3.15+**（勾选 Add Python to PATH）与 **Node.js 20+**；这两个运行时本身无法脚本自动安装，其余依赖全自动。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
 
 产物（`*_pool.json`、`alpha158_lgbm_*.json`、`naive_*.json`）默认在 `./out/single_asset/`。
 
@@ -185,17 +184,17 @@ React + Vite + TypeScript + Tailwind + Recharts（前端），FastAPI + uvicorn�
 | 策略网络 | PyTorch `nn.LSTM` / `nn.TransformerEncoder` + SB3 `BaseFeaturesExtractor` |
 | 因子池求解 | 坐标下降（凸目标）+ `np.linalg.lstsq`；ICIR 用 `torch.optim.Adam` |
 | GP | `gplearn==0.4.3` |
-| LLM | `openai==3.68.0` SDK（任意 OpenAI-compatible 端点） |
+| LLM | `openai==3.69.1` SDK（任意 OpenAI-compatible 端点） |
 | 基线 | `lightgbm==4.7.0` |
-| 统计基准 | `scipy==1.17.1`（主链路已向量化，scipy 仅做单测交叉验证） |
-| 数据校验 | `pandera==0.26.0` |
+| 统计基准 | `scipy==1.18.1`（主链路已向量化，scipy 仅做单测交叉验证） |
+| 数据校验 | `pandera==0.36.0` |
 
 **Qlib 依赖已彻底移除**（旧 `qlib` 实为冒牌包）。完整版本锁定与「换官方库」清单见 ARCHIVE 第 12 章。
 
 ## 11. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 296 项
+python -m pytest tests/ -q                 # 后端 354 项
 cd web/frontend && pnpm test               # 前端 49 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```

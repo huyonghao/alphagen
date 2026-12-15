@@ -1,39 +1,38 @@
 # AlphaGen 依赖清单（源码精简后，仅保留主链路所需）
-# 运行环境 Python 3.11：numpy 绝对最新版 2.5.5 要求 Python>=3.12，
-# 故锁定 Python 3.11 下可安装的最新版 2.4.6。其余包为对应最新版。
+# 运行环境 Python 3.15（最新稳定版）：所有依赖均使用 PyPI 最新版。
 
 # ---- 核心计算 ----
-numpy==2.4.6
+numpy==2.5.5
 pandas==3.1.2
-scipy==1.17.1          # alphagen/utils/correlation.py 用 scipy.stats.rankdata 官方并列平均秩
-pandera==0.26.0        # single_asset/validate.py 用 DataFrameSchema 做导入数据校验
+scipy==1.18.1          # alphagen/utils/correlation.py 用 scipy.stats.rankdata 官方并列平均秩
+pandera==0.36.0        # single_asset/validate.py 用 DataFrameSchema 做导入数据校验
 pyarrow==26.0.1        # CSV 之外支持 parquet/feather 读取
 
 # ---- RL 挖掘（single_asset/train.py + alphagen/rl）----
 gymnasium==1.4.0
 stable_baselines3==2.9.2
-sb3_contrib==2.9.2     # MaskablePPO + action_masks
+sb3-contrib==2.9.2     # MaskablePPO + action_masks
 torch==2.15.0
 fire==0.7.1            # RL CLI 入口 fire.Fire(run)
 
 # ---- GP 挖掘（single_asset/gp_gplearn.py，官方实现）----
-gplearn==0.4.3         # 官方 SymbolicRegressor（0.4.3 支持 Python 3.11）
+gplearn==0.4.3         # 官方 SymbolicRegressor
 
 # ---- LLM 迭代（single_asset/all_methods.py，官方 SDK）----
-openai==3.68.0
+openai==3.69.1
 
 # ---- Alpha158 + LightGBM 强基线 ----
 lightgbm==4.7.0
 
 # ---- Web 看板（FastAPI + 前端独立 pnpm 管理）----
-fastapi==0.168.0
-uvicorn==0.56.0
+fastapi==0.168.1
+uvicorn==0.57.0
 pydantic==2.14.4
 python-multipart==0.0.34  # UploadFile 文件上传所需
 
 # ---- 日志 ----
-loguru==0.7.3
+loguru==0.8.0
 
 # ---- 测试框架 ----
 pytest==9.2.0
-httpx==0.28.1          # fastapi.testclient 端到端测试所需
+httpx==0.29.0          # fastapi.testclient 端到端测试所需

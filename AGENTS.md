@@ -28,7 +28,7 @@
 
 1. **后端测试**（`tests/`，pytest）：数据导入校验的全部边界（缺列 / 非数值 / 负价格 / 行数不足 / 恒定价 / 标的不足 / 面板稀疏）、列名归一化、上传拦截、校验端点、命令构建与参数透传，必须有断言。
 2. **前端测试**（`web/frontend/src/**/*.test.ts(x)`，vitest）：API 错误解析（校验报告结构化透传）、校验报告展示、catalog 动态参数渲染等关键逻辑必须有断言。
-3. **提交前自检**：`python3.11 -m pytest tests/ -q` 与 `pnpm --dir web/frontend test -- --run` 必须全绿，再提交。
+3. **提交前自检**：`python -m pytest tests/ -q` 与 `pnpm --dir web/frontend test -- --run` 必须全绿，再提交。
 
 ## 第四铁律：参数与常量的唯一真相源在前端
 

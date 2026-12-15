@@ -29,6 +29,8 @@ def test_panel_data_rejects_duplicate_date_instrument():
 
 def test_panel_data_rejects_unparseable_date():
     frame = _panel()
+    # 模拟原始 CSV 读入的字符串日期列（pandas 3 的 datetime 列不允许写入非法字符串）
+    frame["date"] = frame["date"].astype(object)
     frame.loc[0, "date"] = "not-a-date"
     with pytest.raises(ValueError, match="无法解析"):
         PanelData(frame, max_backtrack_days=1, max_future_days=1)
