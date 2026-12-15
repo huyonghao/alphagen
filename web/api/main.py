@@ -33,6 +33,7 @@ from web.api.catalog import CATALOG  # noqa: E402
 from web.api import config_store  # noqa: E402
 from web.api import fuyao as fuyao_client  # noqa: E402
 from web.api.runlog import StageTracer, make_trace  # noqa: E402
+from web.api.task_queue import PersistentTaskQueue, QueueFullError  # noqa: E402
 from alphagen.utils.mining_log import parse_log_line  # noqa: E402
 
 # 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
@@ -87,6 +88,10 @@ DEMO_DIR = Path(__file__).resolve().parent / "demo"
 DEMO_DIR.mkdir(exist_ok=True)
 TASKS_DIR = DEMO_DIR / "tasks"
 TASKS_DIR.mkdir(exist_ok=True)
+KNOWLEDGE_PATH = OUT_DIR / "knowledge_base.json"
+QUEUE_DIR = OUT_DIR / "queue"
+_QUEUE: PersistentTaskQueue | None = None
+_QUEUE_LOCK = threading.Lock()
 
 
 # ===========================================================================
@@ -172,6 +177,85 @@ class BacktestRequest(BaseModel):
     params: Dict[str, Any]
     expression: str = ""
     data: str = ""
+
+
+class RobustnessRequest(BaseModel):
+    returns: Any = Field(..., description="一维收益序列或二维 [T, N] 策略收益矩阵")
+    n_trials: int | None = Field(default=None, ge=1, le=100000)
+    n_splits: int = Field(default=8, ge=4, le=16)
+    annualization: int = Field(default=252, ge=52, le=365)
+
+
+class MarketValidateRequest(BaseModel):
+    market: str = "CN"
+    data: str = ""
+
+
+class ExecutionSimulateRequest(BaseModel):
+    orders: List[Dict[str, Any]] = Field(default_factory=list)
+    bars: List[Dict[str, Any]] = Field(default_factory=list)
+    data: str = ""
+    config: Dict[str, Any] = Field(default_factory=dict)
+    impact_params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ImpactCalibrateRequest(BaseModel):
+    trades: List[Dict[str, Any]]
+
+
+class CorporateActionApplyRequest(BaseModel):
+    filename: str
+    actions: List[Dict[str, Any]] = Field(default_factory=list)
+    method: str = "forward"
+    output: str = ""
+
+    @field_validator("output")
+    @classmethod
+    def _safe_output(cls, v: str) -> str:
+        name = Path(str(v or "").strip()).name
+        return "" if not name or name in (".", "..") else name
+
+
+class UniverseApplyRequest(BaseModel):
+    filename: str
+    universe: List[Dict[str, Any]] = Field(default_factory=list)
+    actions: List[Dict[str, Any]] = Field(default_factory=list)
+    adjustment: str = "forward"
+    output: str = ""
+
+    @field_validator("output")
+    @classmethod
+    def _safe_output(cls, v: str) -> str:
+        name = Path(str(v or "").strip()).name
+        return "" if not name or name in (".", "..") else name
+
+
+class KnowledgeAddRequest(BaseModel):
+    name: str
+    expression: str
+    category: str = "other"
+    tags: Any = None
+    description: str = ""
+    source: str = "manual"
+    metrics: Dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str = ""
+    limit: int = Field(default=50, ge=1, le=500)
+    category: str | None = None
+    tag: str | None = None
+
+
+class KnowledgeImportPoolRequest(BaseModel):
+    pool: Dict[str, Any] = Field(default_factory=dict)
+    path: str = ""
+
+
+class QueueSubmitRequest(BaseModel):
+    job_type: str
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    priority: int = Field(default=0, ge=-100, le=100)
 
 
 # ===========================================================================
@@ -1567,6 +1651,23 @@ def backtest_run(req: BacktestRequest):
             "max_drawdown": _fmt_num(max_dd, 4),
             "win_rate": _fmt_num(float((strat_ret > 0).mean()), 4),
         }
+        from single_asset.robustness import deflated_sharpe_ratio
+        import numpy as _np
+        _sr, _skew, _kurt = 0.0, 0.0, 3.0
+        _m, _s = float(_np.mean(strat_ret)), float(_np.std(strat_ret, ddof=1)) if len(strat_ret) > 1 else 0.0
+        _sr = _m / _s if _s > 1e-12 else 0.0
+        _c = strat_ret - _np.mean(strat_ret)
+        _m2 = float(_np.mean(_c ** 2))
+        if _m2 > 1e-24:
+            _skew = float(_np.mean(_c ** 3) / (_m2 ** 1.5))
+            _kurt = float(_np.mean(_c ** 4) / (_m2 ** 2))
+        try:
+            robustness = deflated_sharpe_ratio(
+                _sr * ann ** 0.5, max(len(strat_ret), 2),
+                int(req.params.get("n_trials", 1)), _skew, _kurt, ann,
+            )
+        except Exception:
+            robustness = None
         tracer.mark("compute_metrics", str(metrics))
         trace = make_trace(
             expression=expr_used, n_days=n, signal=sig, pos=pos,
@@ -1584,6 +1685,7 @@ def backtest_run(req: BacktestRequest):
             "benchmark": [_fmt_num(float(x), 4) for x in bench[::step]],
             "logs": logs,
             "trace": trace,
+            "robustness": robustness,
         }
     except Exception as ex:
         return {"ok": False, "error": f"{type(ex).__name__}: {ex}",
@@ -1607,6 +1709,325 @@ def methods_compare():
             {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline", "ic": 0.0, "rank_ic": 0.0, "total_return": 0.1150, "max_drawdown": -0.1600, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#64748b"},
         ],
     }
+
+
+# ===========================================================================
+# 7.5 扩展研究能力：稳健性检验 / 多市场 / 撮合 / 公司行为 / 知识库 / 队列
+# ===========================================================================
+def _knowledge_base():
+    from single_asset.knowledge_base import FactorKnowledgeBase
+    return FactorKnowledgeBase(KNOWLEDGE_PATH)
+
+
+def _save_governed_frame(df, output: str, default_stem: str):
+    name = Path(output).name if output else f"{default_stem}.csv"
+    if name.lower().endswith(".parquet"):
+        dest = DATA_DIR / name
+        df.to_parquet(dest, index=False)
+    else:
+        if not name.lower().endswith(".csv"):
+            name += ".csv"
+        dest = DATA_DIR / name
+        df.to_csv(dest, index=False)
+    return name
+
+
+@app.post("/api/robustness/analyze")
+def robustness_analyze(req: RobustnessRequest):
+    """PBO + Deflated Sharpe Ratio 稳健性检验。"""
+    try:
+        from single_asset.robustness import analyze_strategy_returns
+        result = analyze_strategy_returns(
+            req.returns,
+            n_trials=req.n_trials,
+            annualization=req.annualization,
+            n_splits=req.n_splits,
+        )
+        return {"ok": True, "result": result}
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.get("/api/markets")
+def markets_list():
+    from single_asset.markets import list_markets
+    return {"items": list_markets()}
+
+
+@app.post("/api/markets/validate")
+def markets_validate(req: MarketValidateRequest):
+    from single_asset.markets import MarketError, validate_market_frame
+    from single_asset.data import read_frame
+    try:
+        path = _resolve_data_path(req.data)
+        df = read_frame(path)
+        return {"ok": True, "report": validate_market_frame(df, req.market)}
+    except MarketError as ex:
+        raise HTTPException(400, str(ex))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.post("/api/execution/calibrate")
+def execution_calibrate(req: ImpactCalibrateRequest):
+    import pandas as pd
+    from single_asset.execution import calibrate_market_impact
+    try:
+        result = calibrate_market_impact(pd.DataFrame(req.trades))
+        return {"ok": True, "result": result}
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/execution/simulate")
+def execution_simulate(req: ExecutionSimulateRequest):
+    import pandas as pd
+    from single_asset.execution import simulate_execution
+    from single_asset.data import read_frame
+    try:
+        if req.bars:
+            bars = pd.DataFrame(req.bars)
+        else:
+            path = _resolve_data_path(req.data)
+            bars = read_frame(path)
+            if "instrument" in bars.columns and "symbol" not in bars.columns:
+                bars = bars.rename(columns={"instrument": "symbol"})
+            if "symbol" not in bars.columns:
+                bars["symbol"] = "ASSET"
+        bars["date"] = pd.to_datetime(bars["date"], errors="coerce").dt.strftime("%Y-%m-%d")
+        orders = list(req.orders)
+        if not orders:
+            first = bars.iloc[0]
+            orders = [{
+                "date": str(first["date"])[:10],
+                "symbol": str(first.get("symbol", "ASSET")),
+                "side": "buy",
+                "quantity": 100,
+            }]
+        result = simulate_execution(orders, bars, config=req.config, impact_params=req.impact_params)
+        return {"ok": True, "result": result}
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.post("/api/data/corporate_actions/apply")
+def data_corporate_actions_apply(req: CorporateActionApplyRequest):
+    """将公司行为事件（拆股/分红/配股）复权应用到已上传数据并另存。"""
+    import pandas as pd
+    from single_asset.corporate_actions import (
+        CorporateActionError, apply_corporate_actions, corporate_action_summary,
+    )
+    from single_asset.data import read_frame
+    if not req.actions:
+        raise HTTPException(400, "actions 不能为空")
+    try:
+        path = _resolve_data_path(req.filename)
+        df = read_frame(path)
+        events = pd.DataFrame(req.actions)
+        summary = corporate_action_summary(df, events)
+        adjusted = apply_corporate_actions(df, events, method=req.method)
+        out_name = _save_governed_frame(adjusted, req.output, f"{path.stem}_{req.method}")
+        return {"ok": True, "name": out_name, "rows": int(len(adjusted)),
+                "columns": list(adjusted.columns), "summary": summary}
+    except CorporateActionError as ex:
+        raise HTTPException(400, str(ex))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.post("/api/data/universe/apply")
+def data_universe_apply(req: UniverseApplyRequest):
+    """按历史 point-in-time 股票池过滤面板，并可选应用公司行为复权。"""
+    import pandas as pd
+    from single_asset.universe import UniverseError, build_point_in_time_panel
+    from single_asset.data import read_frame
+    if not req.universe:
+        raise HTTPException(400, "universe 不能为空")
+    try:
+        path = _resolve_data_path(req.filename)
+        df = read_frame(path)
+        universe = pd.DataFrame(req.universe)
+        actions = pd.DataFrame(req.actions) if req.actions else None
+        governed, report = build_point_in_time_panel(
+            df, universe, actions, adjustment=req.adjustment
+        )
+        out_name = _save_governed_frame(governed, req.output, f"{path.stem}_pit")
+        return {"ok": True, "name": out_name, "rows": int(len(governed)),
+                "columns": list(governed.columns), "report": report}
+    except (UniverseError, ValueError) as ex:
+        raise HTTPException(400, str(ex))
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.get("/api/knowledge/list")
+def knowledge_list(category: str = "", tag: str = "", query: str = "", limit: int = 200):
+    try:
+        kb = _knowledge_base()
+        items = kb.search(query, limit=limit) if query else kb.list(
+            category=category or None, tag=tag or None, limit=limit
+        )
+        return {"ok": True, "items": items, "stats": kb.stats()}
+    except Exception as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/knowledge/search")
+def knowledge_search(req: KnowledgeSearchRequest):
+    try:
+        kb = _knowledge_base()
+        items = kb.search(req.query, limit=req.limit)
+        if req.category:
+            items = [i for i in items if i.get("category") == req.category]
+        if req.tag:
+            items = [i for i in items if req.tag in (i.get("tags") or [])]
+        return {"ok": True, "items": items}
+    except Exception as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/knowledge/add")
+def knowledge_add(req: KnowledgeAddRequest):
+    from single_asset.knowledge_base import KnowledgeBaseError
+    try:
+        kb = _knowledge_base()
+        item = kb.add(
+            name=req.name, expression=req.expression, category=req.category,
+            tags=req.tags, description=req.description, source=req.source,
+            metrics=req.metrics,
+        )
+        return {"ok": True, "item": item, "stats": kb.stats()}
+    except KnowledgeBaseError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/knowledge/update/{entry_id}")
+def knowledge_update(entry_id: str, payload: Dict[str, Any] = Body(...)):
+    from single_asset.knowledge_base import KnowledgeBaseError
+    try:
+        item = _knowledge_base().update(entry_id, **payload)
+        return {"ok": True, "item": item}
+    except KnowledgeBaseError as ex:
+        raise HTTPException(404, str(ex))
+
+
+@app.delete("/api/knowledge/{entry_id}")
+def knowledge_delete(entry_id: str):
+    if not _knowledge_base().delete(entry_id):
+        raise HTTPException(404, f"未找到条目: {entry_id}")
+    return {"ok": True}
+
+
+@app.post("/api/knowledge/import_pool")
+def knowledge_import_pool(req: KnowledgeImportPoolRequest):
+    from single_asset.knowledge_base import KnowledgeBaseError
+    pool = dict(req.pool or {})
+    if not pool and req.path:
+        candidate = (OUT_DIR / Path(req.path).name).resolve()
+        if not str(candidate).startswith(str(OUT_DIR.resolve())) or not candidate.exists():
+            raise HTTPException(404, "因子池文件不存在")
+        try:
+            pool = json.loads(candidate.read_text(encoding="utf-8"))
+        except Exception as ex:
+            raise HTTPException(400, f"读取因子池失败: {ex}")
+    if not pool:
+        raise HTTPException(400, "需要提供 pool 或 path")
+    try:
+        kb = _knowledge_base()
+        added = kb.import_pool(pool, source="pool")
+        return {"ok": True, "added": added, "count": len(added), "stats": kb.stats()}
+    except KnowledgeBaseError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.get("/api/knowledge/stats")
+def knowledge_stats():
+    kb = _knowledge_base()
+    return {"ok": True, "stats": kb.stats()}
+
+
+@app.get("/api/knowledge/export")
+def knowledge_export():
+    kb = _knowledge_base()
+    return {"ok": True, "markdown": kb.export_markdown()}
+
+
+# ---- 异步任务队列 ----
+def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
+    if cancel_event.is_set():
+        return {"cancelled": True}
+    return backtest_run(BacktestRequest(**payload))
+
+
+def _queue_robustness_handler(payload: Dict[str, Any]):
+    from single_asset.robustness import analyze_strategy_returns
+    return {"ok": True, "result": analyze_strategy_returns(
+        payload.get("returns", []),
+        n_trials=payload.get("n_trials"),
+        annualization=int(payload.get("annualization", 252)),
+        n_splits=int(payload.get("n_splits", 8)),
+    )}
+
+
+def _queue_export_handler(payload: Dict[str, Any]):
+    return {"ok": True, "markdown": _knowledge_base().export_markdown()}
+
+
+def _get_queue() -> PersistentTaskQueue:
+    global _QUEUE
+    with _QUEUE_LOCK:
+        if _QUEUE is None:
+            _QUEUE = PersistentTaskQueue(
+                QUEUE_DIR, max_workers=2, max_size=100,
+                handlers={
+                    "backtest": _queue_backtest_handler,
+                    "robustness": _queue_robustness_handler,
+                    "knowledge_export": _queue_export_handler,
+                },
+            )
+        return _QUEUE
+
+
+@app.get("/api/queue/status")
+def queue_status(limit: int = 50):
+    q = _get_queue()
+    return {"ok": True, "stats": q.stats(), "jobs": q.list_jobs(limit=limit)}
+
+
+@app.post("/api/queue/submit")
+def queue_submit(req: QueueSubmitRequest):
+    q = _get_queue()
+    try:
+        job = q.submit(req.job_type, req.payload, priority=req.priority)
+        return {"ok": True, "job": job}
+    except (ValueError, QueueFullError) as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.get("/api/queue/job/{job_id}")
+def queue_job(job_id: str):
+    job = _get_queue().get(job_id)
+    if not job:
+        raise HTTPException(404, f"任务不存在: {job_id}")
+    return {"ok": True, "job": job}
+
+
+@app.post("/api/queue/cancel/{job_id}")
+def queue_cancel(job_id: str):
+    job = _get_queue().cancel(job_id)
+    if not job:
+        raise HTTPException(404, f"任务不存在: {job_id}")
+    return {"ok": True, "job": job}
 
 
 # ===========================================================================

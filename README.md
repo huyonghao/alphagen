@@ -19,10 +19,11 @@
 4. [五种方法](#4-五种方法)
 5. [特征与算子](#5-特征与算子)
 6. [Web 看板与 API](#6-web-看板与-api)
-7. [回测、配置与真相源](#7-回测配置与真相源)
-8. [依赖](#8-依赖)
-9. [测试](#9-测试)
-10. [维护约定](#10-维护约定)
+7. [研究与稳健性](#7-研究与稳健性)
+8. [回测、配置与真相源](#8-回测配置与真相源)
+9. [依赖](#9-依赖)
+10. [测试](#10-测试)
+11. [维护约定](#11-维护约定)
 
 ## 1. 亮点
 
@@ -30,10 +31,10 @@
 |---|---|
 | 数据 | CSV / Parquet；单标的时序 + 横截面 long 面板双口径；导入即校验（pandera），脏数据在入口被拦截 |
 | 方法 | 3 挖掘（RL / GP / LLM）+ 2 基线（Alpha158+LGBM / Naive），共用评价、目标与 IC 函数 |
-| 看板 | React + FastAPI 八页面，由 catalog 动态渲染，参数零硬编码 |
+| 看板 | React + FastAPI 九页面，由 catalog 动态渲染，参数零硬编码 |
 | 性能 | 坐标下降权重求解、纯 torch 秩次、求值缓存、滚动向量化等（实测见 ARCHIVE 第 17 章） |
 | 依赖 | Python 3.15 + 最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），已移除冒牌 qlib |
-| 测试 | 后端 354 项 pytest + 前端 49 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 376 项 pytest + 前端 54 项 vitest，前后端全覆盖契约守护 |
 
 ## 2. 快速开始
 
@@ -93,6 +94,10 @@ web\start.bat                # Windows 双击即可
 
 可选列：`amount / turnover_rate / adj_close / vwap`（有真实值优先，否则由 OHLCV 派生）。导入时自动校验缺列、非数值、inf/NaN、负价格、行数不足、面板标的不足等，并给出口径推荐（详见 ARCHIVE 第 5 章）。
 
+**真实历史数据治理**（研究与稳健性页 / API）：
+- **公司行为复权**：导入拆股、送转、现金分红、配股事件（CSV/JSON 事件表），支持前复权与后复权，按标的分组调整价格与成交量。
+- **历史股票池（point-in-time）**：导入含上市日、退市日的历史成分股列表，按日过滤面板并保留退市标的历史区间，避免使用「当前存活标的」造成的幸存者偏差；附带偏差暴露报告。
+
 ## 4. 五种方法
 
 | 类别 | 方法 | key | 入口 | 产出 |
@@ -122,7 +127,7 @@ web\start.bat                # Windows 双击即可
 
 ## 6. Web 看板与 API
 
-前端：React + Vite + TypeScript + Tailwind + Recharts；后端：FastAPI + uvicorn。八个页面：总览 `/`、数据 `/data`、表达式实验室 `/expression`、因子挖掘 `/mining`、因子池 `/pool`、回测 `/backtest`、方法对比 `/compare`、设置 `/settings`。
+前端：React + Vite + TypeScript + Tailwind + Recharts；后端：FastAPI + uvicorn。九个页面：总览 `/`、数据 `/data`、表达式实验室 `/expression`、因子挖掘 `/mining`、因子池 `/pool`、回测 `/backtest`、方法对比 `/compare`、设置 `/settings`、研究与稳健性 `/research`。
 
 | 组 | 端点 |
 |---|---|
@@ -131,17 +136,37 @@ web\start.bat                # Windows 双击即可
 | 表达式 | `POST /api/expression/parse`、`/api/expression/evaluate` |
 | 训练 | `POST /api/train/start`；`GET /api/train/list`、`/api/train/status/{id}`、`/api/train/log/{id}`；`POST /api/train/stop/{id}` |
 | 因子池/回测/对比 | `GET /api/pool/list`、`/api/pool/detail`、`/api/methods/compare`；`POST /api/backtest/run` |
+| 稳健性 | `POST /api/robustness/analyze`（PBO + Deflated Sharpe） |
+| 市场与撮合 | `GET /api/markets`；`POST /api/markets/validate`、`/api/execution/simulate`、`/api/execution/calibrate` |
+| 数据治理 | `POST /api/data/corporate_actions/apply`、`/api/data/universe/apply` |
+| 知识库 | `GET /api/knowledge/list`、`/api/knowledge/stats`、`/api/knowledge/export`；`POST /api/knowledge/search`、`/api/knowledge/add`、`/api/knowledge/update/{id}`、`/api/knowledge/import_pool`；`DELETE /api/knowledge/{id}` |
+| 异步队列 | `GET /api/queue/status`、`/api/queue/job/{id}`；`POST /api/queue/submit`、`/api/queue/cancel/{id}` |
 
 同花顺 fuyao 行情接入：API Key 仅由前端通过 header / body 传入，不进入 URL、日志、磁盘或回显（详见 ARCHIVE 第 10.2 章）。
 
-## 7. 回测、配置与真相源
+## 7. 研究与稳健性
+
+> 覆盖此前补丁未纳入的扩展工作，均在后端提供纯函数模块与 API，并在前端「研究与稳健性」页有真实入口。
+
+| 能力 | 实现 | 说明 |
+|---|---|---|
+| **PBO / DSR** | `single_asset/robustness.py` | 组合对称交叉验证估计回测过拟合概率（PBO）；Deflated Sharpe Ratio 对多重检验做 Sharpe 收缩，支持偏度/峰度修正；回测接口同步返回单策略 DSR |
+| **幸存者偏差校正** | `single_asset/universe.py` | point-in-time 历史股票池过滤（保留退市前历史、剔除上市前/退市后记录）；输出覆盖率与偏差暴露报告 |
+| **公司行为接入** | `single_asset/corporate_actions.py` | 拆股/送转/现金分红/配股事件表校验与前后复权，支持单标的与 long 面板按标的分组 |
+| **撮合与冲击标定** | `single_asset/execution.py` | 平方根冲击模型 `eta*sqrt(p)+gamma*p+alpha` 最小二乘标定（含 R²）；撮合引擎支持限价/市价、参与率部分成交、涨跌停、最小交易单位、费用与冲击成本 |
+| **多市场接入** | `single_asset/markets.py` | 中国 A 股（CN）/ 中国香港（HK）/ 美国（US）规则：币种、交易时段、结算制度、涨跌停、交易单位、佣金/最低佣金/印花税/过户费、交易日历 |
+| **因子知识库** | `single_asset/knowledge_base.py` | JSON 原子落盘；分类/标签/来源/指标；全文检索、去重、更新、删除、从因子池批量导入、Markdown 导出 |
+| **异步任务队列** | `web/api/task_queue.py` | 优先级队列 + 有界 worker 池 + 容量上限 + 取消；任务持久化，重启时未完成任务标记 interrupted；内置 backtest / robustness / knowledge_export 处理器 |
+| **前端产品功能** | `web/frontend/src/pages/Research.tsx` | 五标签页：稳健性检验、市场与撮合（含冲击标定）、因子知识库、数据治理（公司行为/股票池）、异步队列；侧边栏「研究与稳健性」入口 |
+
+## 8. 回测、配置与真相源
 
 - **回测**：单标的为「信号 → z-score → tanh 仓位 → 扣双边成本 → 净值」的择时简化回测；横截面为等权组合。指标包含 `total_return/annual_return/max_drawdown/sharpe/win_rate`。各方法在样本外信号上落盘真实 `trade_metrics`（统一纯函数 `single_asset/trade_metrics.py`）；方法对比页的 IC/收益/回撤为示意值，真实值见因子池页。
 - **基准**：`POST /api/backtest/run` 返回净值曲线、`logs` 与 `trace`；回测页「基准净值」即 Naive 基线。历史产物缺少 `trade_metrics` 时显示「—」，不做编造。
 - **参数真相源**：`web/api/catalog.py` 是参数、算子、特征与预设的结构化真相源，前端据此动态渲染表单；用户参数、密钥与常量由前端维护并随请求传入，后端不通过环境变量读取用户参数、不留隐藏默认值。
 - **全局配置**：`GET/POST /api/config`、`POST /api/config/reset`。
 
-## 8. 依赖
+## 9. 依赖
 
 | 用途 | 库 |
 |---|---|
@@ -156,17 +181,17 @@ web\start.bat                # Windows 双击即可
 
 完整版本锁定见 `requirements.txt`；依赖演进与替换清单见 ARCHIVE 第 12 章。
 
-## 9. 测试
+## 10. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 354 项
-cd web/frontend && pnpm test               # 前端 49 项（vitest）
+python -m pytest tests/ -q                 # 后端 376 项
+cd web/frontend && pnpm test               # 前端 54 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```
 
-覆盖：数据校验边界、四算法官方库链路、IC/ICIR、性能优化数值等价、算子/特征扩展、日志、fuyao、方法分类、Naive/收益回撤落盘、前后端全覆盖契约。逐条清单与守护点见 ARCHIVE 第 16 章；`pytest.ini` 已隔离环境中损坏的第三方插件。
+覆盖：数据校验边界、四算法官方库链路、IC/ICIR、性能优化数值等价、算子/特征扩展、日志、fuyao、方法分类、Naive/收益回撤落盘、稳健性检验、公司行为/股票池、市场与撮合、知识库、异步队列、前后端全覆盖契约。逐条清单与守护点见 ARCHIVE 第 16 章；`pytest.ini` 已隔离环境中损坏的第三方插件。
 
-## 10. 维护约定
+## 11. 维护约定
 
 1. **调整即同步**：新增 / 删除文件、修改签名、增减参数、变更 API / 依赖 / 目录时，必须在同一次提交中同步更新 README（重大变更同时归档到 ARCHIVE.md）。
 2. **增项即登记 / 删项即清理**：新增或删除方法、算子、页面、参数、产物时同步更新对应章节，不留死链。

@@ -8,6 +8,7 @@ import Data from "@/pages/Data"
 import Backtest from "@/pages/Backtest"
 import Compare from "@/pages/Compare"
 import Settings from "@/pages/Settings"
+import Research from "@/pages/Research"
 
 export default function App() {
   return (
@@ -22,6 +23,7 @@ export default function App() {
           <Route path="/backtest" element={<Backtest />} />
           <Route path="/compare" element={<Compare />} />
           <Route path="/settings" element={<Settings />} />
+          <Route path="/research" element={<Research />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShell>

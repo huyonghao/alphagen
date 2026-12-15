@@ -2,7 +2,7 @@ import * as React from "react"
 import { NavLink, useLocation } from "react-router-dom"
 import {
   LayoutDashboard, FlaskConical, Braces, Layers3, Database,
-  LineChart, GitCompareArrows, Settings2, ChevronLeft, PanelLeft,
+  LineChart, GitCompareArrows, Settings2, ShieldCheck, ChevronLeft, PanelLeft,
   Search, Bell, ExternalLink, CircleHelp, Activity, Zap,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -15,6 +15,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 const NAV = [
   { group: "工作台 · 入口", items: [
     { to: "/", label: "总览", icon: LayoutDashboard, sub: "全局状态与近期活动" },
+    { to: "/research", label: "研究与稳健性", icon: ShieldCheck, sub: "PBO/DSR、撮合与冲击标定、知识库、数据治理、异步队列" },
   ]},
   { group: "挖掘闭环 · 数据 → 配置 → 挖掘 → 评估 → 验证 ↺", items: [
     { to: "/data",       label: "数据管理",     icon: Database,         step: 1, sub: "① 准备数据：上传 / 生成 / 预览 OHLCV" },
@@ -36,6 +37,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/expression": { title: "表达式实验室 · ⑤ 评估", sub: "编写、校验并实时评估 Alpha 表达式" },
   "/backtest": { title: "策略回测 · ⑥ 验证", sub: "用选中的因子运行策略回测" },
   "/compare": { title: "方法对比 · ⑦ 对比", sub: "3 挖掘方法 + 2 基线的特性与表现对比" },
+  "/research": { title: "研究与稳健性", sub: "过拟合检验、撮合模拟、因子知识库、公司行为/股票池与异步队列" },
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {

@@ -808,3 +808,17 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **import 冷启动**：`torch._dynamo/inductor` 首次 import 约 1.7s 是一次性成本，多轮训练摊薄；Web 以子进程训练，每次调用独立进程无法跨训练摊薄，但相对训练本身占比小。
 
 **正确性守护**：`test_perf_optimizations.py`（4 项）+ `test_rl_threads.py`（5 项）+ `test_rl_action_mask_cache.py`（4 项）+ `test_rl_save_freq.py`（3 项）+ `test_rl_transformer_perf.py`（11 项）+ `test_eval_cache.py`（7 项，开关数值一致 / 命中不重算 / clone 隔离 / 淘汰重算 / 单标的+横截面）+ `test_gp_rolling_vectorized.py`（11 项）+ `test_alpha158_speed.py`（6 项）。所有优化均不改变对外 IC 契约与动作合法性；端到端四算法均验证正常：GP best_ic=0.2442、LLM best_ic=0.2193、Transformer RL best_ic=0.25、Alpha158+LGBM oos_ic=0.1145。
+
+
+## 18. 扩展能力（补丁未纳入工作）实现记录
+
+原 P0–P2 补丁明确未纳入的扩展工作已全部落地，均提供纯函数模块、API、前端入口与回归测试：
+
+- **稳健性检验**：`single_asset/robustness.py` 实现 CSCV PBO（`probability_of_backtest_overfitting`）与 Deflated Sharpe Ratio（`deflated_sharpe_ratio`），回测接口返回单策略 DSR；端点 `POST /api/robustness/analyze`。
+- **真实历史数据治理**：`single_asset/corporate_actions.py` 支持拆股/送转/现金分红/配股前后复权；`single_asset/universe.py` 实现 point-in-time 股票池过滤与幸存者偏差报告；端点 `POST /api/data/corporate_actions/apply`、`POST /api/data/universe/apply`。
+- **撮合与冲击模型**：`single_asset/execution.py` 实现平方根冲击模型标定（eta/gamma/alpha + R²）与逐笔撮合（限价/市价、参与率部分成交、涨跌停、最小交易单位、费用/滑点/冲击）；端点 `POST /api/execution/calibrate`、`POST /api/execution/simulate`。
+- **多市场接入**：`single_asset/markets.py` 定义 CN/HK/US 市场规则、交易日历、费用模型与币种换算；端点 `GET /api/markets`、`POST /api/markets/validate`。
+- **因子知识库**：`single_asset/knowledge_base.py` 实现 JSON 持久化知识库（增删改查、检索、去重、因子池导入、Markdown 导出）；端点 `/api/knowledge/*`。
+- **异步任务队列**：`web/api/task_queue.py` 实现优先级 + 有界并发 + 取消 + 状态持久化 + 重启恢复；端点 `/api/queue/*`，内置 backtest/robustness/knowledge_export 处理器。
+- **前端产品功能**：新增 `/research` 页面（五标签：稳健性检验、市场与撮合、因子知识库、数据治理、异步队列），catalog 增加 `markets/execution_params/robustness_params/knowledge_categories/queue_config` 并由前端动态渲染；前后端覆盖契约测试通过。
+- **测试**：新增 `tests/test_extended_capabilities.py`（22 项）与 `web/frontend/src/pages/Research.test.tsx`（5 项）。

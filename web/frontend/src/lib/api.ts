@@ -95,6 +95,57 @@ export const api = {
     req("/api/backtest/run", { method: "POST", body: JSON.stringify(payload) }),
 
   compare: () => req("/api/methods/compare"),
+
+  // 稳健性检验（PBO / Deflated Sharpe Ratio）
+  robustnessAnalyze: (payload: { returns: any; n_trials?: number; n_splits?: number; annualization?: number }) =>
+    req("/api/robustness/analyze", { method: "POST", body: JSON.stringify(payload) }),
+
+  // 多市场规则与校验
+  markets: () => req("/api/markets"),
+  marketsValidate: (payload: { market: string; data?: string }) =>
+    req("/api/markets/validate", { method: "POST", body: JSON.stringify(payload) }),
+
+  // 撮合与市场冲击标定
+  executionSimulate: (payload: Record<string, any>) =>
+    req("/api/execution/simulate", { method: "POST", body: JSON.stringify(payload) }),
+  executionCalibrate: (payload: { trades: any[] }) =>
+    req("/api/execution/calibrate", { method: "POST", body: JSON.stringify(payload) }),
+
+  // 公司行为与历史股票池（幸存者偏差校正）
+  corporateActionsApply: (payload: Record<string, any>) =>
+    req("/api/data/corporate_actions/apply", { method: "POST", body: JSON.stringify(payload) }),
+  universeApply: (payload: Record<string, any>) =>
+    req("/api/data/universe/apply", { method: "POST", body: JSON.stringify(payload) }),
+
+  // 因子知识库
+  knowledgeList: (params?: { category?: string; tag?: string; query?: string; limit?: number }) => {
+    const q = new URLSearchParams()
+    if (params?.category) q.set("category", params.category)
+    if (params?.tag) q.set("tag", params.tag)
+    if (params?.query) q.set("query", params.query)
+    if (params?.limit) q.set("limit", String(params.limit))
+    const qs = q.toString()
+    return req(`/api/knowledge/list${qs ? `?${qs}` : ""}`)
+  },
+  knowledgeSearch: (payload: { query?: string; limit?: number; category?: string; tag?: string }) =>
+    req("/api/knowledge/search", { method: "POST", body: JSON.stringify(payload) }),
+  knowledgeAdd: (payload: Record<string, any>) =>
+    req("/api/knowledge/add", { method: "POST", body: JSON.stringify(payload) }),
+  knowledgeUpdate: (id: string, payload: Record<string, any>) =>
+    req(`/api/knowledge/update/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify(payload) }),
+  knowledgeDelete: (id: string) =>
+    req(`/api/knowledge/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  knowledgeImportPool: (payload: { pool?: Record<string, any>; path?: string }) =>
+    req("/api/knowledge/import_pool", { method: "POST", body: JSON.stringify(payload) }),
+  knowledgeStats: () => req("/api/knowledge/stats"),
+  knowledgeExport: () => req("/api/knowledge/export"),
+
+  // 异步任务队列
+  queueStatus: (limit = 50) => req(`/api/queue/status?limit=${limit}`),
+  queueSubmit: (payload: { job_type: string; payload: Record<string, any>; priority?: number }) =>
+    req("/api/queue/submit", { method: "POST", body: JSON.stringify(payload) }),
+  queueJob: (id: string) => req(`/api/queue/job/${encodeURIComponent(id)}`),
+  queueCancel: (id: string) => req(`/api/queue/cancel/${encodeURIComponent(id)}`, { method: "POST" }),
 }
 
 export type Catalog = {
@@ -111,7 +162,21 @@ export type Catalog = {
   fuyao_fetch_params: ParamDef[]
   evaluate_params: ParamDef[]
   expression_presets: { name: string; expr: string }[]
+  markets: MarketDef[]
+  execution_params: ParamDef[]
+  robustness_params: ParamDef[]
+  knowledge_categories: { key: string; name: string }[]
+  queue_config: { max_workers: number; max_size: number; types: string[] }
   project: Record<string, string>
+}
+
+export type MarketDef = {
+  code: string; name: string; currency: string; timezone: string
+  session: string; settlement: string; lot_size: number
+  price_limit_pct: number | null; short_sell: boolean
+  commission_rate: number; min_commission: number
+  stamp_duty_rate: number; transfer_fee_rate: number
+  holidays: string[]
 }
 
 export type GlobalConfigItem = {

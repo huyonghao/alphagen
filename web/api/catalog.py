@@ -22,6 +22,8 @@ from typing import Any, Dict, List
 
 from web.api.config_store import schema_for_catalog
 from single_asset.alpha158_official import alpha158_expressions
+from single_asset.markets import list_markets
+from single_asset.knowledge_base import CATEGORIES as KNOWLEDGE_CATEGORIES
 
 # ---------------------------------------------------------------------------
 # 1. 算子全集（含元数 / 类别 / 中文说明）。Operators = config.OPERATORS 默认启用
@@ -393,6 +395,25 @@ BACKTEST_PARAMS = [
     {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本（按换手计入净收益）"},
     {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：z-score 截断阈值，再经 tanh 映射为仓位"},
     {"key": "ann", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1, "desc": "年化夏普/收益所用交易日数；加密可设 365"},
+    {"key": "n_trials", "label": "多重检验次数", "type": "int", "default": 1, "min": 1, "max": 10000, "step": 1, "desc": "DSR 校正所用有效独立试验次数（尝试过的参数/策略数）"},
+]
+
+# 撮合与市场冲击参数（前端「研究与稳健性」页动态渲染）
+EXECUTION_PARAMS = [
+    {"key": "market", "label": "交易市场", "type": "select", "default": "CN", "options": ["CN", "HK", "US"], "desc": "决定交易单位、涨跌停、费用与结算制度"},
+    {"key": "participation_rate", "label": "最大参与率", "type": "float", "default": 0.10, "min": 0.001, "max": 1.0, "step": 0.01, "desc": "单笔委托最多成交当日市场成交量的比例"},
+    {"key": "slippage_bps", "label": "滑点 (bps)", "type": "float", "default": 2.0, "min": 0.0, "max": 100.0, "step": 0.5},
+    {"key": "half_spread_bps", "label": "半价差 (bps)", "type": "float", "default": 1.0, "min": 0.0, "max": 100.0, "step": 0.5},
+    {"key": "allow_partial", "label": "允许部分成交", "type": "bool", "default": True},
+    {"key": "enforce_price_limit", "label": "涨跌停校验", "type": "bool", "default": True},
+    {"key": "enforce_lot_size", "label": "最小交易单位取整", "type": "bool", "default": True},
+]
+
+# 稳健性检验参数
+ROBUSTNESS_PARAMS = [
+    {"key": "annualization", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1},
+    {"key": "n_splits", "label": "CSCV 分块数", "type": "int", "default": 8, "min": 4, "max": 16, "step": 2, "desc": "PBO 组合对称交叉验证的时间分块数量（偶数）"},
+    {"key": "n_trials", "label": "多重检验次数", "type": "int", "default": 1, "min": 1, "max": 10000, "step": 1, "desc": "DSR 校正所用有效独立试验次数"},
 ]
 
 # 数据生成参数（几何布朗运动，原来写死；现前端可调）
@@ -469,6 +490,11 @@ CATALOG = {
     "fuyao_fetch_params": FUYAO_FETCH_PARAMS,
     "evaluate_params": EVAL_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,
+    "markets": list_markets(),
+    "execution_params": EXECUTION_PARAMS,
+    "robustness_params": ROBUSTNESS_PARAMS,
+    "knowledge_categories": KNOWLEDGE_CATEGORIES,
+    "queue_config": {"max_workers": 2, "max_size": 100, "types": ["backtest", "robustness", "knowledge_export"]},
     "project": {
         "name": "AlphaGen Studio",
         "repo": "https://github.com/HIT-FinD-Lab/AlphaGen",
