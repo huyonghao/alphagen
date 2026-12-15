@@ -14,6 +14,7 @@ import hmac
 import subprocess
 import threading
 import traceback
+import signal
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict, List
@@ -761,6 +762,34 @@ def _active_task_count() -> int:
     return sum(1 for task in TASKS.values() if task.get("status") in ("queued", "running"))
 
 
+def _terminate_process_tree(proc: subprocess.Popen, force: bool = False) -> None:
+    """终止训练进程及其子进程；POSIX 使用独立进程组，Windows 使用 taskkill /T。"""
+    if os.name == "nt":
+        if proc.poll() is not None:
+            return
+        command = ["taskkill", "/PID", str(proc.pid), "/T"]
+        if force:
+            command.append("/F")
+        try:
+            subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=False, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill() if force else proc.terminate()
+            except OSError:
+                pass
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        try:
+            proc.kill() if force else proc.terminate()
+        except OSError:
+            pass
+
+
 def _start_task_thread(task_id: str, cmd: List[str], env_overrides: Dict[str, str]):
     thread = threading.Thread(
         target=_run_task, args=(task_id, cmd, env_overrides), daemon=True,
@@ -998,23 +1027,44 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
 
 def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None):
     """在线程中启动子进程，实时读日志，更新任务状态。"""
-    task = TASKS[task_id]
     log_path = TASKS_DIR / f"{task_id}.log"
+    proc = None
     try:
-        task["status"] = "running"
-        task["started_at"] = datetime.now().isoformat()
-        _persist_task(task)
+        with TASKS_LOCK:
+            task = TASKS.get(task_id)
+            if task is None:
+                return
+            if task.get("cancel_requested") or task.get("status") != "queued":
+                task["status"] = "stopped"
+                task["finished_at"] = task.get("finished_at") or datetime.now().isoformat()
+                _persist_task(task)
+                return
+            task["status"] = "running"
+            task["started_at"] = datetime.now().isoformat()
+            _persist_task(task)
         env = os.environ.copy()
         env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
         # 方法专用敏感配置（如 LLM API key）通过环境变量注入子进程
         for k, v in (env_overrides or {}).items():
             env[k] = str(v)
         env["PYTHONUNBUFFERED"] = "1"
+        popen_options = {}
+        if os.name == "nt":
+            popen_options["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_options["start_new_session"] = True
         proc = subprocess.Popen(
             cmd, cwd=str(REPO_ROOT), env=env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+            **popen_options,
         )
-        task["pid"] = proc.pid
+        with TASKS_LOCK:
+            task = TASKS[task_id]
+            task["pid"] = proc.pid
+            should_stop = bool(task.get("stop_requested") or task.get("cancel_requested"))
+            _persist_task(task)
+        if should_stop:
+            _terminate_process_tree(proc)
         _, timeout_seconds = _task_limits()
         watchdog_done = threading.Event()
         timeout_state = {"expired": False}
@@ -1023,15 +1073,15 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
             if timeout_seconds <= 0 or watchdog_done.wait(timeout_seconds):
                 return
             timeout_state["expired"] = True
-            task["timed_out"] = True
-            task["timeout_seconds"] = timeout_seconds
+            with TASKS_LOCK:
+                task["timed_out"] = True
+                task["timeout_seconds"] = timeout_seconds
+                _persist_task(task)
+            _terminate_process_tree(proc)
             try:
-                proc.terminate()
                 proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                proc.kill()
-            except ProcessLookupError:
-                pass
+                _terminate_process_tree(proc, force=True)
 
         watchdog = threading.Thread(target=_watchdog, daemon=True)
         watchdog.start()
@@ -1082,13 +1132,14 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         task["returncode"] = rc
         # 竞态防护：train_stop 可能已把状态置为 stopped 并设 stop_requested。
         # 子进程收到 SIGTERM 后 wait() 返回，此处不得再用 rc 覆盖 stopped。
-        if task.get("stop_requested"):
-            task["status"] = "stopped"
-        elif timeout_state["expired"]:
-            task["status"] = "timeout"
-            task["error"] = f"训练任务超过 {timeout_seconds} 秒运行时限，已终止"
-        else:
-            task["status"] = "done" if rc == 0 else "failed"
+        with TASKS_LOCK:
+            if task.get("stop_requested") or task.get("cancel_requested"):
+                task["status"] = "stopped"
+            elif timeout_state["expired"]:
+                task["status"] = "timeout"
+                task["error"] = f"训练任务超过 {timeout_seconds} 秒运行时限，已终止"
+            else:
+                task["status"] = "done" if rc == 0 else "failed"
         if rc != 0 and not task.get("stop_requested") and not timeout_state["expired"]:
             # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
             # 避免只拿到 "exit code 1" 这类无诊断价值的信息
@@ -1103,12 +1154,27 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         task["log_truncated"] = log_truncated
         task["log_bytes"] = log_bytes
     except Exception as ex:
-        task["status"] = "failed"
-        task["error"] = f"{type(ex).__name__}: {ex}"
-        task["log"] = [traceback.format_exc()[-500:]]
+        with TASKS_LOCK:
+            task = TASKS.get(task_id, {"id": task_id})
+            if task.get("status") not in ("stopped", "timeout"):
+                task["status"] = "failed"
+                task["error"] = f"{type(ex).__name__}: {ex}"
+            task["log"] = [traceback.format_exc()[-500:]]
     finally:
-        task["progress"] = 100 if task["status"] == "done" else task.get("progress", 0)
-        _persist_task(task)
+        if proc is not None and proc.poll() is None:
+            _terminate_process_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                _terminate_process_tree(proc, force=True)
+        with TASKS_LOCK:
+            task = TASKS.get(task_id)
+            if task is not None:
+                if task.get("stop_requested") or task.get("cancel_requested"):
+                    task["status"] = "stopped"
+                task["progress"] = 100 if task.get("status") == "done" else task.get("progress", 0)
+                task["finished_at"] = task.get("finished_at") or datetime.now().isoformat()
+                _persist_task(task)
 
 
 @app.post("/api/train/start")
@@ -1205,23 +1271,53 @@ def train_log_download(task_id: str):
 
 @app.post("/api/train/stop/{task_id}")
 def train_stop(task_id: str):
-    task = TASKS.get(task_id)
-    if not task:
-        raise HTTPException(404, "任务不存在")
-    pid = task.get("pid")
-    if pid and task["status"] == "running":
-        # 先置标志：即使 kill 竞态失败或子进程刚好退出，_run_task 也不会用 rc 覆盖 stopped。
-        task["stop_requested"] = True
-        task["status"] = "stopped"
-        task["finished_at"] = datetime.now().isoformat()
-        _persist_task(task)
+    proc_pid = None
+    with TASKS_LOCK:
+        task = TASKS.get(task_id)
+        if not task:
+            raise HTTPException(404, "任务不存在")
+        status = task.get("status")
+        if status == "queued":
+            # 排队任务尚未启动：先置取消标志，worker 即使已被调度也不得创建子进程。
+            task["cancel_requested"] = True
+            task["stop_requested"] = True
+            task["status"] = "stopped"
+            task["finished_at"] = datetime.now().isoformat()
+            _persist_task(task)
+        elif status == "running":
+            task["stop_requested"] = True
+            task["status"] = "stopped"
+            task["finished_at"] = datetime.now().isoformat()
+            proc_pid = task.get("pid")
+            _persist_task(task)
+        return_status = task.get("status")
+
+    if proc_pid:
+        # worker 负责持有 Popen 对象并在退出时兜底；此处按进程组终止，覆盖其后代。
         try:
-            os.kill(pid, 15)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(proc_pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               check=False, timeout=10)
+            else:
+                os.killpg(proc_pid, signal.SIGTERM)
+                def _escalate_if_still_alive():
+                    import time
+                    time.sleep(5)
+                    try:
+                        os.killpg(proc_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    except OSError:
+                        pass
+                threading.Thread(target=_escalate_if_still_alive, daemon=True).start()
         except ProcessLookupError:
-            pass  # 进程已自然退出，状态仍为 stopped，符合用户意图
-        except Exception as ex:
+            pass
+        except subprocess.TimeoutExpired:
+            pass
+        except OSError as ex:
             raise HTTPException(400, f"停止失败: {ex}")
-    return {"ok": True, "status": task["status"]}
+    return {"ok": True, "status": return_status}
 
 
 # ===========================================================================
