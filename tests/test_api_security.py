@@ -96,3 +96,26 @@ def test_resolve_data_path_accepts_file_inside_data_dir(tmp_path, monkeypatch):
     data_file = uploads / "ok.csv"
     data_file.write_text("date,open", encoding="utf-8")
     assert main_mod._resolve_data_path(str(data_file)) == data_file.resolve()
+
+
+def test_api_key_middleware_requires_key_when_configured(monkeypatch):
+    monkeypatch.setenv("ALPHAGEN_API_KEY", "test-secret-key-which-is-not-a-real-secret")
+    assert client.get("/api/catalog").status_code == 401
+    assert client.get("/api/catalog", headers={"X-API-Key": "wrong"}).status_code == 401
+    r = client.get("/api/catalog", headers={"X-API-Key": "test-secret-key-which-is-not-a-real-secret"})
+    assert r.status_code == 200
+
+
+def test_api_key_middleware_accepts_bearer_and_keeps_health_public(monkeypatch):
+    monkeypatch.setenv("ALPHAGEN_API_KEY", "test-secret-key-which-is-not-a-real-secret")
+    assert client.get("/api/health").status_code == 200
+    r = client.get(
+        "/api/catalog",
+        headers={"Authorization": "Bearer test-secret-key-which-is-not-a-real-secret"},
+    )
+    assert r.status_code == 200
+
+
+def test_api_key_middleware_is_optional_for_local_development(monkeypatch):
+    monkeypatch.delenv("ALPHAGEN_API_KEY", raising=False)
+    assert client.get("/api/catalog").status_code == 200

@@ -10,6 +10,7 @@ import os
 import sys
 import json
 import uuid
+import hmac
 import subprocess
 import threading
 import traceback
@@ -17,7 +18,8 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict, List
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
@@ -36,6 +38,27 @@ from alphagen.utils.mining_log import parse_log_line  # noqa: E402
 config_store.apply_to_env()
 
 app = FastAPI(title="AlphaGen Studio API", version="1.0.0")
+
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    """当配置 ALPHAGEN_API_KEY 时保护 API；未配置时保留本机开发模式。"""
+    expected = os.getenv("ALPHAGEN_API_KEY", "").strip()
+    path = request.url.path
+    if expected and path.startswith("/api/") and path != "/api/health" and request.method != "OPTIONS":
+        supplied = request.headers.get("X-API-Key", "").strip()
+        if not supplied:
+            authorization = request.headers.get("Authorization", "")
+            scheme, _, credential = authorization.partition(" ")
+            if scheme.lower() == "bearer":
+                supplied = credential.strip()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "缺少或无效的 API Key"},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    return await call_next(request)
 
 # 生产环境通过 ALPHAGEN_CORS_ORIGINS 显式配置前端来源，逗号分隔。
 # 默认仅允许本机开发地址，避免将带凭据的 API 暴露给任意网站。
