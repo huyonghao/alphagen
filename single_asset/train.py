@@ -34,16 +34,16 @@ from alphagen.utils.mining_log import MiningLogger
 from single_asset.data import load_data
 from single_asset.panel_data import load_panel
 from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator
+from single_asset.experiment_registry import ExperimentRegistry
 
 
 class EvalCallback(BaseCallback):
-    """每个 rollout 结束：在样本外时间段上评估组合时序 IC，并保存 checkpoint。"""
+    """每个 rollout 记录训练状态并保存 checkpoint；不触碰最终 OOS 数据。"""
 
-    def __init__(self, save_path: str, test_calculators: list, verbose: int = 1,
+    def __init__(self, save_path: str, verbose: int = 1,
                  save_freq: int = 1, mlog=None):
         super().__init__(verbose)
         self.save_path = save_path
-        self.test_calculators = test_calculators
         self.save_freq = max(1, int(save_freq))  # 每 N 个 rollout 存一次完整模型
         self._rollout_cnt = 0
         self.mlog = mlog  # 可选：结构化里程碑日志发射器
@@ -56,29 +56,21 @@ class EvalCallback(BaseCallback):
         pool = self.env_core.pool
         self.logger.record("pool/size", pool.size)
         self.logger.record("pool/best_ic", pool.best_ic_ret)
-        for i, c in enumerate(self.test_calculators, start=1):
-            ic, ric = pool.test_ensemble(c)
-            self.logger.record(f"oos/ic_{i}", ic)
-            self.logger.record(f"oos/rank_ic_{i}", ric)
-            if self.mlog is not None:
-                self.mlog.info(
-                    f"rollout={self._rollout_cnt + 1} steps={self.num_timesteps} "
-                    f"oos_ic_{i}={float(ic):+.4f} oos_rank_ic_{i}={float(ric):+.4f} "
-                    f"pool_size={pool.size}",
-                    stage="eval",
-                )
+        if self.mlog is not None:
+            self.mlog.info(
+                f"rollout={self._rollout_cnt + 1} steps={self.num_timesteps} "
+                f"pool_size={pool.size} best_train_ic={float(pool.best_ic_ret):+.4f}",
+                stage="train",
+            )
 
         self._rollout_cnt += 1
         # 因子池 JSON 很轻（几 KB），每个 rollout 都写，保留完整快照；
         # 完整 PPO 模型较大（含优化器状态），按 save_freq 降频保存以减少 I/O。
         path = os.path.join(self.save_path, f"{self.num_timesteps}_steps")
-        # 用样本外组合信号落盘真实收益/回撤，使 RL 与其它方法在方法对比中同口径可比。
-        from single_asset.trade_metrics import pool_backtest_metrics
+        # Rollout 快照只包含训练期信息；最终 OOS 指标在训练结束后单独计算一次。
         saved = pool.to_json_dict()
-        saved["trade_metrics"] = pool_backtest_metrics(
-            pool, self.test_calculators[0] if self.test_calculators else self.env_core.pool.calculator
-        )
         saved["method"] = "single_asset_rl"
+        saved["metrics_scope"] = "train"
         with open(f"{path}_pool.json", "w") as f:
             json.dump(saved, f, indent=2, default=str)
         if self._rollout_cnt % self.save_freq == 0:
@@ -216,7 +208,36 @@ def run(
 
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
     save_path = f"{save_dir.rstrip('/')}/{ts}"
-    callback = EvalCallback(save_path, [calc_oos], save_freq=save_freq, mlog=mlog)
+    callback = EvalCallback(save_path, save_freq=save_freq, mlog=mlog)
+    valid_dates = data_all.dates
+    date_start = str(valid_dates[0]) if len(valid_dates) else None
+    date_end = str(valid_dates[-1]) if len(valid_dates) else None
+    experiment = ExperimentRegistry.start(
+        save_path,
+        parameters={
+            "algorithm": "single_asset_rl",
+            "mode": mode_key,
+            "target_horizon": target_horizon,
+            "pool_capacity": pool_capacity,
+            "steps": steps,
+            "device": device,
+            "train_end": train_end,
+            "oos_start": oos_start,
+            "seed": seed,
+            "policy": policy_key,
+            "pool_mode": pool_mode,
+            "pool_type": pool_key,
+            "l1_alpha": l1_alpha,
+            "gamma": gamma,
+            "ent_coef": ent_coef,
+            "batch_size": batch_size,
+            "max_backtrack_days": max_backtrack_days,
+            "rank_ic": rank_ic,
+            "min_stocks": min_stocks,
+        },
+        data_path=data_path,
+        data_dates=(date_start, date_end),
+    )
 
     # ★ 换脑子：按 policy 名称装配特征提取器（lstm / transformer / decoder）
     policy_kwargs = build_features_extractor(
@@ -229,8 +250,28 @@ def run(
         gamma=gamma, ent_coef=ent_coef, batch_size=batch_size,
         device=dev, verbose=1,
     )
-    model.learn(total_timesteps=steps, callback=callback)
-    mlog.ok(f"因子池已保存到 {save_path}", stage="done")
+    try:
+        model.learn(total_timesteps=steps, callback=callback)
+
+        # Final Test：训练完成后只评价一次，避免训练过程反复查看 OOS 并据此选模。
+        with torch.no_grad():
+            final_ic, final_rank_ic = pool.test_ensemble(calc_oos)
+        from single_asset.trade_metrics import pool_backtest_metrics
+        final_trade_metrics = pool_backtest_metrics(pool, calc_oos)
+        final_result = {
+            "ic": float(final_ic),
+            "rank_ic": float(final_rank_ic),
+            "trade_metrics": final_trade_metrics,
+            "pool_size": int(pool.size),
+            "timesteps": int(model.num_timesteps),
+        }
+        with open(os.path.join(save_path, "final_test.json"), "w", encoding="utf-8") as f:
+            json.dump(final_result, f, ensure_ascii=False, indent=2, default=str)
+        experiment.finish(final_result)
+        mlog.ok(f"因子池及最终 OOS 结果已保存到 {save_path}", stage="done")
+    except BaseException as exc:
+        experiment.fail(exc)
+        raise
 
 
 # ---------------------------------------------------------------------------

@@ -52,7 +52,7 @@ class _FakeModel:
 
 
 def _callback(save_freq):
-    cb = EvalCallback(tempfile.mkdtemp(), [object()], verbose=0, save_freq=save_freq)
+    cb = EvalCallback(tempfile.mkdtemp(), verbose=0, save_freq=save_freq)
     model = _FakeModel()
     cb.model = model
     return cb, model
