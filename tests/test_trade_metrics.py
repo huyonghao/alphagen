@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 
 from single_asset.trade_metrics import signal_to_metrics, pool_backtest_metrics
 
@@ -173,3 +174,30 @@ def test_lgbm_cross_landing_includes_trade_metrics(tmp_path):
     assert set(saved["trade_metrics"]) == METRIC_KEYS
     for k in METRIC_KEYS:
         assert np.isfinite(saved["trade_metrics"][k]), (k, saved["trade_metrics"])
+
+
+def test_cross_section_metrics_preserve_date_axis():
+    # 8 个日期 × 4 只股票；收益在股票维上交替，不能 flatten 成 32 期时间序列。
+    signal = np.tile(np.array([2.0, 1.0, -1.0, -2.0]), (8, 1))
+    ret = np.tile(np.array([0.02, 0.01, -0.01, -0.02]), (8, 1))
+    metrics = signal_to_metrics(signal, ret, open_cost=0, close_cost=0)
+    assert metrics["total_return"] > 0
+    assert metrics["win_rate"] == 1.0
+
+
+def test_holding_period_uses_non_overlapping_targets():
+    signal = np.arange(20, dtype=float)
+    sampled = signal[::2]
+    z = (sampled - sampled.mean()) / (sampled.std() + 1e-9)
+    pos = np.tanh(np.clip(z, -3.0, 3.0))
+    ret = np.zeros(20, dtype=float)
+    ret[::2] = np.sign(pos) * 0.01
+    # horizon=2 时只取 10 个不重叠起点；按这 10 个收益计算而非 20 个。
+    metrics = signal_to_metrics(signal, ret, open_cost=0, close_cost=0, holding_period=2)
+    expected = np.prod(1.0 + np.abs(pos) * 0.01) - 1.0
+    assert metrics["total_return"] == pytest.approx(expected, abs=1e-5)
+
+
+def test_trade_metrics_rejects_mismatched_shapes():
+    with pytest.raises(ValueError, match="形状"):
+        signal_to_metrics(np.zeros((4, 3)), np.zeros(12))

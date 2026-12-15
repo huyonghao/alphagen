@@ -232,7 +232,10 @@ def run_single_lgbm(
 
     # 用样本外预测作信号、样本外真实收益作 ret，落盘与回测页同口径的收益/回撤。
     from single_asset.trade_metrics import signal_to_metrics
-    trade_metrics = signal_to_metrics(np.asarray(pred_oos).reshape(-1), np.asarray(y_oos).reshape(-1))
+    trade_metrics = signal_to_metrics(
+        np.asarray(pred_oos).reshape(-1), np.asarray(y_oos).reshape(-1),
+        holding_period=target_horizon,
+    )
 
     result = {
         "method": "alpha158_lgbm",
@@ -372,6 +375,7 @@ def run_cross_lgbm(
     trade_metrics = signal_to_metrics(
         oos_df["pred"].to_numpy(dtype=float),
         oos_df["y"].to_numpy(dtype=float),
+        holding_period=target_horizon,
     )
 
     result = {

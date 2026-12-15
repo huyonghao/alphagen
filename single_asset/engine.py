@@ -137,6 +137,9 @@ class SharedContext:
             calc_cls = lambda d: TimeSeriesAlphaCalculator(d, target=target, rank_ic=rank_ic)
         self.calc_train = calc_cls(tr)
         self.calc_test = calc_cls(te)
+        # trade_metrics 需要知道 target 是几日收益，避免将重叠标签逐日复利。
+        self.calc_train.target_horizon = int(target_horizon)
+        self.calc_test.target_horizon = int(target_horizon)
 
         pool_cls = {"mse": MseAlphaPool, "mean_std": MeanStdAlphaPool}.get(
             str(pool_type).lower().replace("-", "_"), MseAlphaPool

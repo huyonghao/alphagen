@@ -44,37 +44,92 @@ def signal_to_metrics(
     open_cost: float = 0.0015,
     close_cost: float = 0.0015,
     ann: int = 252,
+    holding_period: int = 1,
 ) -> Dict[str, float]:
-    """由信号与收益序列算净值风险收益指标；无 NaN/Inf 泄漏、无复数年化。
+    """由信号与未来收益计算净值指标。
 
-    这就是回测页 1151-1184 行口径的纯函数版本，两者应保持一致。
+    输入可以是单标的 [T]，也可以是横截面 [T, N]。横截面按日构造
+    dollar-neutral 多空组合（当日有效股票内标准化信号，gross exposure=1），
+    再计算组合日收益；绝不把股票维展平成时间维。
+
+    target 是未来 holding_period 日收益时，按 holding_period 抽样形成不重叠
+    持有区间，避免把重叠的 h 日标签当成每日收益连续复利。
     """
-    sig = np.asarray(signal, dtype=float).reshape(-1)
-    r = np.asarray(ret, dtype=float).reshape(-1)
-    n = min(len(sig), len(r))
-    sig, r = sig[:n], r[:n]
-    if n == 0:
-        return {k: 0.0 for k in ("sharpe", "annual_return", "total_return", "max_drawdown", "win_rate")}
+    if holding_period < 1:
+        raise ValueError("holding_period 必须 >= 1")
+    if ann < 1:
+        raise ValueError("ann 必须 >= 1")
+    if z_clip <= 0 or open_cost < 0 or close_cost < 0:
+        raise ValueError("z_clip 必须为正，交易成本不能为负")
 
-    s = (sig - np.nanmean(sig)) / (np.nanstd(sig) + 1e-9)
-    pos = np.nan_to_num(np.tanh(np.clip(s, -z_clip, z_clip)))
-    r = np.nan_to_num(r)
-    turnover = np.abs(np.diff(np.concatenate([[0], pos])))
-    cost = turnover * (open_cost + close_cost)
-    strat_ret = pos * r - cost
+    sig = np.asarray(signal, dtype=float)
+    r = np.asarray(ret, dtype=float)
+    if sig.ndim not in (1, 2) or r.ndim != sig.ndim:
+        raise ValueError("signal 和 ret 形状必须同为 [T] 或 [T,N]")
+    if sig.shape != r.shape:
+        raise ValueError(f"signal 与 ret 形状必须一致，收到 {sig.shape} 和 {r.shape}")
+    # 只取不重叠持有期的起点。对二维数据按日期抽样，股票维保持不变。
+    sig, r = sig[::holding_period], r[::holding_period]
+    zero = {k: 0.0 for k in ("sharpe", "annual_return", "total_return", "max_drawdown", "win_rate")}
+    if sig.shape[0] == 0:
+        return zero
 
-    equity = np.cumprod(1 + strat_ret)
-    sharpe = float(np.mean(strat_ret) / (np.std(strat_ret) + 1e-9) * ann ** 0.5)
-    total_return = float(equity[-1] - 1)
-    final_equity = max(float(equity[-1]), 0.0)  # 负数小数幂会产生复数，钳到 0
-    annual_return = float(final_equity ** (ann / max(n, 1)) - 1)
-    drawdown = equity / np.maximum.accumulate(equity) - 1
-    max_dd = float(drawdown.min())
+    if sig.ndim == 1:
+        valid = np.isfinite(sig) & np.isfinite(r)
+        if not valid.any():
+            return zero
+        s, rr = sig[valid], r[valid]
+        scale = np.std(s)
+        z = (s - np.mean(s)) / (scale + 1e-9)
+        pos = np.tanh(np.clip(z, -z_clip, z_clip))
+        turnover = np.abs(np.diff(np.r_[0.0, pos]))
+        strat_ret = pos * rr - turnover * (open_cost + close_cost)
+    else:
+        # 每日横截面构造组合；只用当日同时有信号和收益的标的。
+        daily_returns = []
+        prev_weights = None
+        for day_sig, day_ret in zip(sig, r):
+            valid = np.isfinite(day_sig) & np.isfinite(day_ret)
+            if valid.sum() < 2:
+                continue
+            x = day_sig[valid]
+            scale = x.std()
+            z = (x - x.mean()) / (scale + 1e-9)
+            raw = np.tanh(np.clip(z, -z_clip, z_clip))
+            raw = raw - raw.mean()  # 精确去除净敞口，避免非对称分布残留方向性
+            gross = np.abs(raw).sum()
+            if gross <= 1e-12:
+                weights = np.zeros_like(raw)
+            else:
+                weights = raw / gross
+            # weights 对应当日 valid 子集；缺失股票视为权重归零。
+            ids = np.flatnonzero(valid)
+            full_weights = np.zeros(sig.shape[1], dtype=float)
+            full_weights[ids] = weights
+            prev = np.zeros_like(full_weights) if prev_weights is None else prev_weights
+            turnover = np.abs(full_weights - prev).sum()
+            portfolio_ret = float(np.dot(weights, day_ret[valid]))
+            daily_returns.append(portfolio_ret - turnover * (open_cost + close_cost))
+            prev_weights = full_weights
+        if not daily_returns:
+            return zero
+        strat_ret = np.asarray(daily_returns, dtype=float)
+
+    if strat_ret.size == 0:
+        return zero
+    equity = np.cumprod(1.0 + strat_ret)
+    sharpe = float(
+        np.mean(strat_ret) / (np.std(strat_ret) + 1e-9)
+        * (ann / holding_period) ** 0.5
+    )
+    total_return = float(equity[-1] - 1.0)
+    annual_return = float(max(equity[-1], 0.0) ** (ann / max(strat_ret.size * holding_period, 1)) - 1.0)
+    drawdown = equity / np.maximum.accumulate(equity) - 1.0
     return {
         "sharpe": round(sharpe, 4),
         "annual_return": round(annual_return, 6),
         "total_return": round(total_return, 6),
-        "max_drawdown": round(max_dd, 6),
+        "max_drawdown": round(float(drawdown.min()), 6),
         "win_rate": round(float((strat_ret > 0).mean()), 6),
     }
 
@@ -102,6 +157,7 @@ def pool_backtest_metrics(pool, calc_test, trading_params: dict | None = None) -
             open_cost=float(p["open_cost"]),
             close_cost=float(p["close_cost"]),
             ann=int(p["ann"]),
+            holding_period=int(getattr(calc_test, "target_horizon", 1)),
         )
     except Exception:
         return {k: 0.0 for k in ("sharpe", "annual_return", "total_return", "max_drawdown", "win_rate")}
