@@ -19,6 +19,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SH = REPO_ROOT / "web" / "start.sh"
 BAT = REPO_ROOT / "web" / "start.bat"
+VITE_CONFIG = REPO_ROOT / "web" / "frontend" / "vite.config.ts"
 
 
 def test_both_scripts_exist():
@@ -78,3 +79,12 @@ def test_port_cleanup_contract():
     assert "taskkill /F /PID" in bat
     assert "call :freeport 8000" in bat
     assert "call :freeport 5173" in bat
+
+
+def test_public_exposure_contract():
+    """公网暴露：Vite 必须绑定 0.0.0.0 并放行公网 Host，且 /api 代理到后端。"""
+    cfg = VITE_CONFIG.read_text(encoding="utf-8-sig")
+    assert "host: '0.0.0.0'" in cfg or 'host: "0.0.0.0"' in cfg
+    assert "allowedHosts: true" in cfg, "公网域名会被 Vite 拦截，需放行 Host"
+    assert "'/api'" in cfg or '"/api"' in cfg
+    assert "http://127.0.0.1:8000" in cfg

@@ -110,6 +110,8 @@ Windows 脚本（`web/start.bat`）双击即用，会**全自动**处理环境�
 
 前置条件：需先装好 **Python 3.9+**（勾选 Add Python to PATH）与 **Node.js 20+**；这两个运行时本身无法脚本自动安装，其余依赖全自动。若双击后窗口一闪而过，请改用 cmd 在根目录执行 `web\start.bat` 查看报错。
 
+公网暴露：前端 Vite 已绑定 `0.0.0.0` 并设 `allowedHosts: true`（放行公网域名），`/api` 经 Vite proxy 转发到沙箱内 8000 后端。发布时只需暴露前端 5173 单端口即可获得完整功能；访问安全由发布链接的 sharecode 凭据守护。若后端设了 `ALPHAGEN_API_KEY`，需同步在前端注入 `X-API-Key` 头。
+
 产物（`*_pool.json`、`alpha158_lgbm_*.json`、`naive_*.json`）默认在 `./out/single_asset/`。
 
 ## 4. 数据格式
