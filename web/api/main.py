@@ -18,7 +18,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict, List
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Request
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Request, Query
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
@@ -1149,9 +1149,29 @@ def train_start(req: TrainRequest):
 
 
 @app.get("/api/train/list")
-def train_list():
-    items = sorted(TASKS.values(), key=lambda x: x.get("created_at", ""), reverse=True)
-    return {"items": [{k: v for k, v in t.items() if k != "log"} for t in items]}
+def train_list(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """分页返回任务摘要，并在读取列表时执行一次历史清理。"""
+    with TASKS_LOCK:
+        _prune_task_history()
+        items = sorted(
+            TASKS.values(),
+            key=lambda x: x.get("created_at", ""),
+            reverse=True,
+        )
+        total = len(items)
+        page = items[offset:offset + limit]
+        summaries = [{k: v for k, v in task.items() if k not in {"log", "log_entries"}}
+                     for task in page]
+    return {
+        "items": summaries,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "has_more": offset + len(summaries) < total,
+    }
 
 
 @app.get("/api/train/status/{task_id}")
