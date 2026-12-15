@@ -13,14 +13,14 @@
 
 口径（与回测页严格一致）
 ------------------------
-signal → 全样本 z-score → 截断 [-z_clip,z_clip] → tanh 映射为仓位；
+signal → 因果 expanding z-score（单标的）/ 当日横截面 z-score（多标的）
+       → 截断 [-z_clip,z_clip] → tanh 映射为仓位；
 ret 为样本外逐日收益（target = close[t+h]/close[t]-1）；
 strat_ret = pos*ret - turnover*(open_cost+close_cost)；
 equity = cumprod(1+strat_ret)；指标由 equity/strat_ret 导出。
 
 横截面口径下（挖掘池组合信号、LGBM 横截面 pred/y）signal/ret 为 [T,N]，
-与单标的统一走 reshape(-1) 拍平成一条样本序列后套用同一套公式；这是一致性
-优先的简化口径（不逐标的建组合），落盘指标用于横向对比而非精确交易复盘。
+逐日构造 dollar-neutral 组合，保留时间维；不会将股票维拍平成时间维。
 """
 from __future__ import annotations
 
@@ -34,7 +34,37 @@ DEFAULT_TRADING_PARAMS = {
     "open_cost": 0.0015,
     "close_cost": 0.0015,
     "ann": 252,
+    "slippage": 0.0,
+    "half_spread": 0.0,
+    "impact_coefficient": 0.0,
+    "borrow_cost": 0.0,
 }
+
+
+def _execution_cost(previous: np.ndarray, current: np.ndarray, *,
+                    open_cost: float, close_cost: float, slippage: float,
+                    half_spread: float, impact_coefficient: float,
+                    borrow_cost: float) -> float:
+    """Linear + quadratic execution costs on signed portfolio weights.
+
+    Opening and closing turnover are separated; a sign flip closes the old side
+    and opens the new side. Spread/slippage apply to traded notional, impact is
+    quadratic in traded notional, and borrow is charged on short exposure.
+    Rates are fractions of portfolio NAV per unit gross exposure.
+    """
+    previous = np.asarray(previous, dtype=float)
+    current = np.asarray(current, dtype=float)
+    traded = np.abs(current - previous)
+    flip = previous * current < 0
+    opening = np.maximum(np.abs(current) - np.abs(previous), 0.0) + np.where(flip, np.abs(current), 0.0)
+    closing = np.maximum(np.abs(previous) - np.abs(current), 0.0) + np.where(flip, np.abs(previous), 0.0)
+    gross_traded = float(traded.sum())
+    return float(
+        (opening.sum() * open_cost) + (closing.sum() * close_cost)
+        + gross_traded * (slippage + half_spread)
+        + impact_coefficient * float(np.square(traded).sum())
+        + np.maximum(-current, 0.0).sum() * borrow_cost
+    )
 
 
 def signal_to_metrics(
@@ -45,6 +75,10 @@ def signal_to_metrics(
     close_cost: float = 0.0015,
     ann: int = 252,
     holding_period: int = 1,
+    slippage: float = 0.0,
+    half_spread: float = 0.0,
+    impact_coefficient: float = 0.0,
+    borrow_cost: float = 0.0,
 ) -> Dict[str, float]:
     """由信号与未来收益计算净值指标。
 
@@ -59,7 +93,7 @@ def signal_to_metrics(
         raise ValueError("holding_period 必须 >= 1")
     if ann < 1:
         raise ValueError("ann 必须 >= 1")
-    if z_clip <= 0 or open_cost < 0 or close_cost < 0:
+    if z_clip <= 0 or min(open_cost, close_cost, slippage, half_spread, impact_coefficient, borrow_cost) < 0:
         raise ValueError("z_clip 必须为正，交易成本不能为负")
 
     sig = np.asarray(signal, dtype=float)
@@ -78,12 +112,39 @@ def signal_to_metrics(
         valid = np.isfinite(sig) & np.isfinite(r)
         if not valid.any():
             return zero
-        s, rr = sig[valid], r[valid]
-        scale = np.std(s)
-        z = (s - np.mean(s)) / (scale + 1e-9)
+        # 保留原始时间轴，不压缩缺失日期；仓位标准化采用 expanding
+        # 统计量，避免用完整 OOS 区间的未来信号分布决定早期仓位。
+        s = sig.copy()
+        rr = r.copy()
+        finite_s = np.isfinite(s)
+        x = np.where(finite_s, s, 0.0)
+        count = np.cumsum(finite_s.astype(float))
+        total = np.cumsum(x)
+        total_sq = np.cumsum(x * x)
+        safe_count = np.maximum(count, 1.0)
+        mean = total / safe_count
+        std = np.sqrt(np.maximum(total_sq / safe_count - mean * mean, 0.0))
+        z = np.divide(s - mean, std, out=np.zeros_like(s), where=finite_s & (std > 1e-12))
         pos = np.tanh(np.clip(z, -z_clip, z_clip))
-        turnover = np.abs(np.diff(np.r_[0.0, pos]))
-        strat_ret = pos * rr - turnover * (open_cost + close_cost)
+        # 无效信号日维持上一日仓位；无效收益日不计收益，但不压缩日期轴。
+        pos[~finite_s] = np.nan
+        last = 0.0
+        effective_pos = np.empty_like(pos)
+        for i, value in enumerate(pos):
+            if np.isfinite(value):
+                last = float(value)
+            effective_pos[i] = last
+        valid_ret = np.isfinite(rr)
+        previous_pos = np.r_[0.0, effective_pos[:-1]]
+        safe_ret = np.where(valid_ret, rr, 0.0)
+        costs = np.asarray([
+            _execution_cost(np.asarray([previous_pos[i]]), np.asarray([effective_pos[i]]),
+                            open_cost=open_cost, close_cost=close_cost, slippage=slippage,
+                            half_spread=half_spread, impact_coefficient=impact_coefficient,
+                            borrow_cost=borrow_cost)
+            for i in range(effective_pos.size)
+        ])
+        strat_ret = effective_pos * safe_ret - costs
     else:
         # 每日横截面构造组合；只用当日同时有信号和收益的标的。
         daily_returns = []
@@ -91,6 +152,10 @@ def signal_to_metrics(
         for day_sig, day_ret in zip(sig, r):
             valid = np.isfinite(day_sig) & np.isfinite(day_ret)
             if valid.sum() < 2:
+                # Preserve the date axis. With insufficient cross-section we cannot
+                # form a new portfolio; carry prior weights and record zero marked
+                # return rather than compressing time and understating elapsed time.
+                daily_returns.append(0.0)
                 continue
             x = day_sig[valid]
             scale = x.std()
@@ -107,9 +172,13 @@ def signal_to_metrics(
             full_weights = np.zeros(sig.shape[1], dtype=float)
             full_weights[ids] = weights
             prev = np.zeros_like(full_weights) if prev_weights is None else prev_weights
-            turnover = np.abs(full_weights - prev).sum()
+            cost = _execution_cost(
+                prev, full_weights, open_cost=open_cost, close_cost=close_cost,
+                slippage=slippage, half_spread=half_spread,
+                impact_coefficient=impact_coefficient, borrow_cost=borrow_cost,
+            )
             portfolio_ret = float(np.dot(weights, day_ret[valid]))
-            daily_returns.append(portfolio_ret - turnover * (open_cost + close_cost))
+            daily_returns.append(portfolio_ret - cost)
             prev_weights = full_weights
         if not daily_returns:
             return zero
@@ -158,6 +227,10 @@ def pool_backtest_metrics(pool, calc_test, trading_params: dict | None = None) -
             close_cost=float(p["close_cost"]),
             ann=int(p["ann"]),
             holding_period=int(getattr(calc_test, "target_horizon", 1)),
+            slippage=float(p.get("slippage", 0.0)),
+            half_spread=float(p.get("half_spread", 0.0)),
+            impact_coefficient=float(p.get("impact_coefficient", 0.0)),
+            borrow_cost=float(p.get("borrow_cost", 0.0)),
         )
     except Exception:
         return {k: 0.0 for k in ("sharpe", "annual_return", "total_return", "max_drawdown", "win_rate")}

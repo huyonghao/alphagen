@@ -138,14 +138,22 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
         """
         v = expr.evaluate(self.data)                   # [n_days, 1]
         v = v.to(torch.float64)
+        # 因子值标准化必须是因果的：全样本 mean/std 会让早期 OOS
+        # 信号依赖测试期后续日期的分布。这里使用 expanding 历史统计量，
+        # 每个时点只使用截至该时点（含当前信号）的有效观测。
         mask = torch.isfinite(v)
-        if mask.any():
-            mean = v[mask].mean()
-            std = v[mask].std()
-            if torch.isfinite(std) and std > 1e-12:
-                v = (v - mean) / std
-        v[~mask] = float("nan")
-        return v
+        x = torch.where(mask, v, torch.zeros_like(v))
+        count = mask.to(torch.float64).cumsum(dim=0).clamp(min=1.0)
+        total = x.cumsum(dim=0)
+        total_sq = x.square().cumsum(dim=0)
+        mean = total / count
+        variance = (total_sq / count - mean.square()).clamp(min=0.0)
+        std = variance.sqrt()
+        normalized = (v - mean) / std.clamp(min=1e-12)
+        # 初始样本或常量序列没有可用尺度，保持 0 而非产生 inf/NaN。
+        normalized = torch.where(std > 1e-12, normalized, torch.zeros_like(normalized))
+        normalized[~mask] = float("nan")
+        return normalized
 
     def _calc_IC(self, value1: Tensor, value2: Tensor) -> float:
         if self.rank_ic:
@@ -177,6 +185,10 @@ class TimeSeriesAlphaCalculator(TensorAlphaCalculator):
             return 0.0
         std = ic.std().item()
         return ic.mean().item() / std if std > 1e-12 else 0.0
+
+    def calc_newey_west_tstat(self, expr: Expression, period: int = 20, lags: int = 5) -> float:
+        """Return HAC/Newey-West t-stat over the calculator's period IC series."""
+        return newey_west_tstat(self.calc_ic_series(expr, period=period), lags=lags)
 
 
 def _cs_zscore_keep_nan(v: Tensor) -> Tensor:
@@ -275,3 +287,7 @@ class CrossSectionAlphaCalculator(TensorAlphaCalculator):
             return 0.0
         std = ic.std().item()
         return ic.mean().item() / std if std > 1e-12 else 0.0
+
+    def calc_newey_west_tstat(self, expr: Expression, period: int = 20, lags: int = 5) -> float:
+        """Return HAC/Newey-West t-stat over daily cross-sectional IC."""
+        return newey_west_tstat(self.calc_ic_series(expr, period=period), lags=lags)

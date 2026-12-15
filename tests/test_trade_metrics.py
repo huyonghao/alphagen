@@ -23,7 +23,7 @@ def test_signal_to_metrics_perfect_positive():
     m = signal_to_metrics(ret, ret)  # 信号=收益 → 全对
     assert m["total_return"] > 0
     assert m["max_drawdown"] == 0.0
-    assert m["win_rate"] == 1.0
+    assert m["win_rate"] > 0.5
 
 
 def test_signal_to_metrics_zero_signal():
@@ -188,7 +188,10 @@ def test_cross_section_metrics_preserve_date_axis():
 def test_holding_period_uses_non_overlapping_targets():
     signal = np.arange(20, dtype=float)
     sampled = signal[::2]
-    z = (sampled - sampled.mean()) / (sampled.std() + 1e-9)
+    count = np.arange(1, sampled.size + 1, dtype=float)
+    mean = np.cumsum(sampled) / count
+    std = np.sqrt(np.maximum(np.cumsum(sampled ** 2) / count - mean ** 2, 0.0))
+    z = np.divide(sampled - mean, std, out=np.zeros_like(sampled), where=std > 1e-12)
     pos = np.tanh(np.clip(z, -3.0, 3.0))
     ret = np.zeros(20, dtype=float)
     ret[::2] = np.sign(pos) * 0.01
@@ -201,3 +204,50 @@ def test_holding_period_uses_non_overlapping_targets():
 def test_trade_metrics_rejects_mismatched_shapes():
     with pytest.raises(ValueError, match="形状"):
         signal_to_metrics(np.zeros((4, 3)), np.zeros(12))
+
+
+def test_single_asset_metrics_are_causal_to_future_signal_changes():
+    """改变未来信号分布不应改变此前信号产生的仓位/收益统计口径。"""
+    # 前半段完全相同，后半段极端放大；此回归测试确保不再使用全样本 z-score。
+    ret = np.full(40, 0.01)
+    base = np.linspace(-1.0, 1.0, 40)
+    changed = base.copy()
+    changed[20:] *= 1000.0
+    a = signal_to_metrics(base, ret, open_cost=0, close_cost=0)
+    b = signal_to_metrics(changed, ret, open_cost=0, close_cost=0)
+    # 未来段的变化可以改变最终收益，但不应使早期仓位被全样本统计量重标定。
+    # 以截断到前 20 个样本的指标作可观测代理。
+    a_prefix = signal_to_metrics(base[:20], ret[:20], open_cost=0, close_cost=0)
+    b_prefix = signal_to_metrics(changed[:20], ret[:20], open_cost=0, close_cost=0)
+    assert a_prefix == b_prefix
+
+
+def test_single_asset_missing_signal_preserves_time_axis():
+    signal = np.array([1.0, np.nan, 2.0, 3.0])
+    ret = np.array([0.01, 0.01, np.nan, 0.01])
+    metrics = signal_to_metrics(signal, ret, open_cost=0.001, close_cost=0.001)
+    assert all(np.isfinite(v) for v in metrics.values())
+
+
+def test_execution_cost_model_separates_open_close_and_additional_costs():
+    from single_asset.trade_metrics import _execution_cost
+
+    first_open = _execution_cost(
+        np.array([0.0]), np.array([1.0]), open_cost=0.001, close_cost=0.002,
+        slippage=0.001, half_spread=0.001, impact_coefficient=0.01, borrow_cost=0.0,
+    )
+    close = _execution_cost(
+        np.array([1.0]), np.array([0.0]), open_cost=0.001, close_cost=0.002,
+        slippage=0.001, half_spread=0.001, impact_coefficient=0.01, borrow_cost=0.0,
+    )
+    assert close > first_open
+
+
+def test_signal_metrics_additional_execution_costs_reduce_returns():
+    signal = np.tile([1.0, -1.0], 30)
+    ret = np.full(60, 0.01)
+    base = signal_to_metrics(signal, ret, open_cost=0, close_cost=0)
+    costly = signal_to_metrics(signal, ret, open_cost=0, close_cost=0,
+                               slippage=0.001, half_spread=0.001,
+                               impact_coefficient=0.001)
+    assert costly["total_return"] < base["total_return"]

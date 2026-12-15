@@ -40,12 +40,13 @@ def test_vectorized_rolling_matches_loop(kind, shape, w):
     assert np.allclose(got, ref, equal_nan=True, atol=1e-10), f"{kind} shape={shape} w={w}"
 
 
-def test_rolling_ref_semantics_unchanged():
-    """Ref 分支的索引语义保持不变（含原来的边界行为）。"""
+def test_rolling_ref_matches_alpha_expression_lag_semantics():
+    """Ref($close,w) 在 t 时点读取 t-w；前 w 个位置没有历史值。"""
     a = np.arange(20, dtype=float).reshape(-1, 1)
     out = _rolling_apply(a, "Ref", 5)
-    ref = _loop_reference_ref(a, 5)
-    assert np.allclose(out, ref, equal_nan=True)
+    expected = np.full_like(a, np.nan)
+    expected[5:] = a[:-5]
+    assert np.allclose(out, expected, equal_nan=True)
 
 
 def _loop_reference_ref(a, w):
@@ -69,3 +70,11 @@ def test_rolling_too_short_returns_all_nan():
     a = np.ones((5, 2))
     out = _rolling_apply(a, "Mean", 10)
     assert np.isnan(out).all()
+
+
+def test_ref_is_strictly_lagged_without_wraparound():
+    """Ref($close,w) 的首个有效点必须读取 t-w，不能从数组末尾负索引回绕。"""
+    a = np.array([10.0, 20.0, 30.0, 40.0, 50.0]).reshape(-1, 1)
+    out = _rolling_apply(a, "Ref", 2)
+    assert np.isnan(out[:2]).all()
+    assert np.array_equal(out[2:, 0], np.array([10.0, 20.0, 30.0]))

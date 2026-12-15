@@ -31,7 +31,7 @@ from alphagen.data.expression import (
 from alphagen.models.linear_alpha_pool import MseAlphaPool, MeanStdAlphaPool
 from alphagen.data.feature_type import FeatureType
 
-from single_asset.data import load_data
+from single_asset.data import load_data, purge_target_horizon
 from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator
 from single_asset.panel_data import load_panel
 
@@ -122,6 +122,9 @@ class SharedContext:
             cut = int(data_all.n_days * 0.8)
             tr, te = data_all[:cut], data_all[cut:]
 
+        # Purge 训练尾部的重叠标签，确保训练目标不会读取 OOS 区间行情。
+        # 保留底层未来 buffer 供表达式计算，但缩短可参与训练的有效日期。
+        tr = purge_target_horizon(tr, target_horizon)
         self.train_data, self.test_data = tr, te
         n_stocks = data_all.n_stocks
         print(f"[engine] mode={self.mode} · 标的数={n_stocks} · 训练 {tr.n_days} 天 / 样本外 {te.n_days} 天")

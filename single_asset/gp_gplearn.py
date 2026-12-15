@@ -35,9 +35,6 @@ import numpy as np
 from alphagen.config import OPERATORS
 from alphagen.data.parser import ExpressionParser
 
-# 官方 gplearn API
-from gplearn.genetic import SymbolicRegressor
-
 
 # ---------------------------------------------------------------------------
 # 1. 预计算特征库：每个特征是 (AlphaGen 表达式串)
@@ -65,12 +62,16 @@ def _rolling_apply(a: np.ndarray, kind: str, w: int) -> np.ndarray:
     Mean/Std 用 sliding_window_view 向量化：原实现是 O(T) 次 Python 循环 +
     nanmean/nanstd，单标的实测 Mean 9ms→亚毫秒、Std 同量级提速（100×+）。
     已用单测守护与逐行循环逐元素等价（含 NaN 窗口）。Ref 分支保留原索引语义
-    （它本身仅 0.26ms 非热点，且原实现有特定的错位行为，不改以免结果漂移）。
+    Ref 按严格滞后语义实现：输出时点 t 只读取 t-w，不允许负索引回绕。
     """
     a = a.astype(float)
     out = np.full_like(a, np.nan, dtype=float)
     if kind == "Ref":
-        for i in range(w - 1, a.shape[0]):
+        # Ref($close, w) 在时点 t 必须读取 t-w；前 w 个位置没有历史值。
+        # 从 i=w 开始，避免 i=w-1 时访问 a[-1]（把序列末尾未来值绕回开头）。
+        if w < 1:
+            raise ValueError("Ref 窗口必须 >= 1")
+        for i in range(w, a.shape[0]):
             out[i] = a[i - w]
         return out
     if a.shape[0] < w:
@@ -191,26 +192,61 @@ def run_gp_official(
     feature_exprs = build_feature_library(windows)
 
     # 从 SharedContext 取训练张量 [T, F, N] 与目标收益
-    arr = ctx.train_data.data.detach().cpu().numpy()
-    # 目标收益与 engine 一致：Ref(close,-h)/close - 1；但这里用 calculator 的 target
-    # 直接对训练张量逐年算：未来 target_horizon 期收益
+    data = ctx.train_data
+    arr = data.data.detach().cpu().numpy()
+    # 只允许在有效训练日期上构造样本；原始张量还包含回看/前视 buffer。
+    # 先在完整张量上计算滚动特征，再按有效坐标截取，以保留历史窗口。
     h = int(getattr(ctx, "target_horizon", 5))
+    start = int(data.max_backtrack_days)
+    stop = start + int(data.n_days)
     close = arr[:, 1, :].astype(float)
     y2d = np.full_like(close, np.nan)
-    if h < close.shape[0]:
-        y2d[:-h] = close[h:] / close[:-h] - 1.0
+    if h > 0 and stop > start:
+        y2d[start:stop] = close[start + h:stop + h] / close[start:stop] - 1.0
 
-    cols = [_feature_values(e, arr) for e in feature_exprs]
-    # (T,N) -> 展平为样本；single: N=1；cross: 每个(日,标的)
+    cols = [_feature_values(e, arr)[start:stop] for e in feature_exprs]
+    # 与 RL 共用有效日期坐标；训练尾部 h 天不参与，防止标签跨过训练边界。
     X = np.column_stack([c.reshape(-1) for c in cols])
-    y = y2d.reshape(-1)
+    y = y2d[start:stop].reshape(-1)
+    # 横截面 GP 必须先逐日计算 IC，再对日期聚合；不能把 [T,N]
+    # 直接展平后计算一个混合 Pearson/Spearman（那会混淆日期间分布差异）。
+    groups = np.repeat(np.arange(data.n_days), data.n_stocks)
     finite = np.isfinite(X).all(axis=1) & np.isfinite(y)
-    X, y = X[finite], y[finite]
+    X, y, groups = X[finite], y[finite], groups[finite]
     if X.shape[0] < 30:
         return _fallback(ctx, feature_exprs, parser, seed)
 
-    # 官方内置 metric：pearson=IC / spearman=RankIC
+    # 延迟导入可让表达式特征工具与测试在未安装可选 GP 依赖时仍可用。
+    try:
+        from gplearn.genetic import SymbolicRegressor
+        from gplearn.fitness import make_fitness
+    except ImportError:
+        print("[gp_official] 未安装 gplearn，使用内置特征兜底入池")
+        return _fallback(ctx, feature_exprs, parser, seed)
+
+    # 单标的用官方 Pearson/Spearman；横截面使用按交易日分组的自定义 IC。
     metric = "spearman" if rank_ic else "pearson"
+    if getattr(ctx, "mode", "single") == "cross":
+        def _daily_ic(y_true, y_pred, sample_weight):
+            values = []
+            for day in np.unique(groups):
+                m = groups == day
+                a = np.asarray(y_true)[m]
+                b = np.asarray(y_pred)[m]
+                wgt = np.asarray(sample_weight)[m]
+                ok = np.isfinite(a) & np.isfinite(b) & np.isfinite(wgt) & (wgt > 0)
+                if ok.sum() < 2:
+                    continue
+                a, b = a[ok], b[ok]
+                if rank_ic:
+                    a = a.argsort(kind="mergesort").argsort(kind="mergesort").astype(float)
+                    b = b.argsort(kind="mergesort").argsort(kind="mergesort").astype(float)
+                a, b = a - a.mean(), b - b.mean()
+                denom = np.sqrt(np.dot(a, a) * np.dot(b, b))
+                if denom > 1e-12:
+                    values.append(float(np.dot(a, b) / denom))
+            return float(np.mean(values)) if values else 0.0
+        metric = make_fitness(function=_daily_ic, greater_is_better=True, wrap=True)
     est = SymbolicRegressor(
         population_size=int(population_size),
         generations=int(generations),

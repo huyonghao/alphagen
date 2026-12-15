@@ -73,7 +73,9 @@ class PanelData:
                 f"发现重复的 (date, instrument) 记录（{int(duplicate_mask.sum())} 行），"
                 f"请先去重；示例：{detail}"
             )
-        df = df.dropna(subset=["open", "high", "low", "close", "volume"])
+        # Keep the date/instrument grid intact. Missing OHLCV is represented as NaN
+        # in the [T,F,N] tensor; dropping rows here silently changes each asset's
+        # observation clock and makes Ref/forward-return horizons inconsistent.
         df = df.sort_values(["instrument", "date"], kind="stable")
 
         self._features: List[FeatureType] = list(features) if features is not None else DEFAULT_FEATURES

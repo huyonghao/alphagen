@@ -66,9 +66,16 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
     # 在 _normalize_columns 中已按日期排序；横截面派生必须逐标的独立计算。
     if "return" not in df.columns:
         if "instrument" in df.columns:
-            df["return"] = df.groupby("instrument", sort=False)["close"].pct_change().fillna(0.0)
+            grouped = df.groupby("instrument", sort=False)["close"]
+            returns = grouped.pct_change(fill_method=None)
+            first = df.groupby("instrument", sort=False).cumcount().eq(0)
+            returns.loc[first] = 0.0
+            df["return"] = returns
         else:
-            df["return"] = df["close"].pct_change().fillna(0.0)
+            returns = df["close"].pct_change(fill_method=None)
+            if len(returns):
+                returns.iloc[0] = 0.0
+            df["return"] = returns
     if "turnover_rate" not in df.columns:
         if "instrument" in df.columns:
             base = df.groupby("instrument", sort=False)["volume"].transform(
@@ -138,7 +145,9 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     # 所有时序派生字段必须先按日期排序；横截面同日再按 instrument 稳定排序。
     # 这样 return / rolling turnover / TR 都沿各标的真实时间轴计算。
     if "date" in df.columns:
-        df["date"] = pd.to_datetime(df["date"], errors="raise")
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        if df["date"].isna().any():
+            raise ValueError("date 列包含无法解析的日期")
         sort_cols = ["date"] + (["instrument"] if "instrument" in df.columns else [])
         df = df.sort_values(sort_cols, kind="mergesort").reset_index(drop=True)
     else:
@@ -181,8 +190,8 @@ class SingleAssetData:
         if "date" in df.columns:
             df = df.set_index("date")
         df = df.sort_index()
-        # 丢掉无法使用的 NaN 行
-        df = df.dropna(subset=["open", "high", "low", "close", "volume"])
+        # 保留交易日历：缺失 OHLCV 用 NaN 表示，不能 dropna 压缩时间轴，
+        # 否则 Ref(close, h) 会跨过缺失交易日，把 h 个观测误当成 h 个交易日。
         self._features: List[FeatureType] = list(features) if features is not None else DEFAULT_FEATURES
 
         self.max_backtrack_days = max_backtrack_days
@@ -255,6 +264,19 @@ class SingleAssetData:
         idx = self._dates[self.max_backtrack_days: self.max_backtrack_days + self.n_days]
         return pd.DataFrame(v, index=idx[: v.shape[0]], columns=[f"factor{i}" for i in range(v.shape[1])])
 
+
+
+def purge_target_horizon(data, target_horizon: int):
+    """缩短可训练的有效日期，避免未来收益标签跨越训练区间边界。
+
+    底层张量与 future buffer 保持不变，只有 n_days（可参与训练的日期数）
+    被缩短。返回同一个数据对象，便于 SingleAssetData / PanelData 共用。
+    """
+    h = int(target_horizon)
+    if h < 0:
+        raise ValueError("target_horizon 不能为负数")
+    data.n_days = max(0, int(data.n_days) - h)
+    return data
 
 def read_frame(path: str | Path) -> pd.DataFrame:
     """按文件扩展名读取表格，支持 csv / csv.gz / parquet / pq / feather。

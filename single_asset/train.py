@@ -31,7 +31,7 @@ from alphagen.rl.policy import build_features_extractor, POLICY_NETWORKS
 from alphagen.utils import reseed_everything, configure_threads
 from alphagen.utils.mining_log import MiningLogger
 
-from single_asset.data import load_data
+from single_asset.data import load_data, purge_target_horizon
 from single_asset.panel_data import load_panel
 from single_asset.calculator import TimeSeriesAlphaCalculator, CrossSectionAlphaCalculator
 from single_asset.experiment_registry import ExperimentRegistry
@@ -169,12 +169,16 @@ def run(
 
     train_data = subset(None, train_end)
     oos_data = subset(oos_start, None)
+    # Purge 标签重叠：训练样本 t 的未来 h 日收益不得越过训练区间末端。
+    # 仅缩短有效日期数，保留底层前视 buffer 供表达式计算，但不将其作为训练标签。
+    train_data = purge_target_horizon(train_data, target_horizon)
     # 日期越界回退：数据日期不含默认切分点时（如 2019 数据配 2023 默认），退回 80/20
     if train_data.n_days < 20 or oos_data.n_days < 5:
         cut = max(20, int(data_all.n_days * 0.8))
         cut = min(cut, data_all.n_days - 5)
         train_data, oos_data = data_all[:cut], data_all[cut:]
         mlog.warn(f"日期切分越界，回退 80/20：训练 {train_data.n_days} / 样本外 {oos_data.n_days}", stage="data")
+        train_data = purge_target_horizon(train_data, target_horizon)
     mlog.info(f"mode={mode_key} · 标的数={data_all.n_stocks} · 训练 {train_data.n_days} 天 / 样本外 {oos_data.n_days} 天", stage="data")
 
     close = Feature(FeatureType.CLOSE)

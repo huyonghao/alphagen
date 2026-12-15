@@ -325,7 +325,18 @@ class MseAlphaPool(LinearAlphaPool):
             w_j = sign(ρ_j)·max(|ρ_j| - α/2, 0) / M[j,j]
         M 对角线是自身相关（=1）；数值上 clamp 到 >=1e-12 防止退化矩阵除零。
         """
-        n = r.shape[0]
+        r = np.asarray(r, dtype=np.float64).reshape(-1)
+        M = np.asarray(M, dtype=np.float64)
+        if M.shape != (r.size, r.size):
+            raise ValueError(f"M 维度 {M.shape} 与 r 长度 {r.size} 不匹配")
+        if r.size == 0:
+            return np.zeros(0, dtype=np.float64)
+        # Correlation matrices can become slightly asymmetric / non-finite after
+        # pairwise missing-value calculations. Repair only numerical defects; do
+        # not silently allow NaN to poison every coordinate update.
+        M = np.nan_to_num((M + M.T) * 0.5, nan=0.0, posinf=0.0, neginf=0.0)
+        r = np.nan_to_num(r, nan=0.0, posinf=0.0, neginf=0.0)
+        n = r.size
         w = np.zeros(n, dtype=np.float64)
         diag = np.diag(M).copy()
         diag[diag < 1e-12] = 1e-12
@@ -342,9 +353,18 @@ class MseAlphaPool(LinearAlphaPool):
 
     def _optimize_lstsq(self) -> np.ndarray:
         try:
-            return np.linalg.lstsq(self._mutual_ics[:self.size, :self.size],self.single_ics[:self.size])[0]
-        except (np.linalg.LinAlgError, ValueError):
-            return self.weights
+            matrix = np.asarray(self._mutual_ics[:self.size, :self.size], dtype=np.float64)
+            target = np.asarray(self.single_ics[:self.size], dtype=np.float64)
+            if not np.isfinite(matrix).all() or not np.isfinite(target).all():
+                raise ValueError("相关矩阵或 IC 含非有限值")
+            matrix = (matrix + matrix.T) * 0.5
+            # Tiny ridge stabilizes near-singular factor sets without changing
+            # well-conditioned solutions materially.
+            ridge = max(1e-10, 1e-8 * float(np.trace(matrix)) / max(self.size, 1))
+            return np.linalg.lstsq(matrix + ridge * np.eye(self.size), target, rcond=None)[0]
+        except (np.linalg.LinAlgError, ValueError, FloatingPointError):
+            return np.nan_to_num(np.asarray(self.weights, dtype=np.float64),
+                                 nan=0.0, posinf=0.0, neginf=0.0)
 
 
 # Note: Currently the weights are only updated when the new IC is higher.

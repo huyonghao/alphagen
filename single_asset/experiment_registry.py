@@ -39,6 +39,21 @@ def _file_sha256(path: Path) -> str | None:
         return None
 
 
+def _stable_hash(value: Any) -> str:
+    """Stable SHA256 for JSON-compatible experiment metadata."""
+    payload = json.dumps(_json_safe(value), sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _dependency_lock_hash(cwd: Path) -> str | None:
+    for name in ("uv.lock", "poetry.lock", "pnpm-lock.yaml", "requirements.txt"):
+        digest = _file_sha256(cwd / name)
+        if digest:
+            return digest
+    return None
+
+
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -79,12 +94,30 @@ class ExperimentRegistry:
                 "python": sys.version.split()[0],
                 "platform": platform.platform(),
                 "git_revision": _git_revision(Path.cwd()),
+                "dependency_lock_sha256": _dependency_lock_hash(Path.cwd()),
             },
             "dataset": {
                 "path": str(data.resolve()) if data else None,
                 "sha256": _file_sha256(data) if data else None,
                 "date_start": data_dates[0] if data_dates else None,
                 "date_end": data_dates[1] if data_dates else None,
+            },
+            "fingerprints": {
+                "parameters_sha256": _stable_hash(parameters),
+                "split_sha256": _stable_hash({
+                    "date_start": data_dates[0] if data_dates else None,
+                    "date_end": data_dates[1] if data_dates else None,
+                    "split_parameters": {
+                        k: _json_safe(v) for k, v in parameters.items()
+                        if any(token in str(k).lower() for token in
+                               ("train", "valid", "test", "oos", "horizon", "purge", "embargo"))
+                    },
+                }),
+                "feature_schema_sha256": _stable_hash({
+                    k: _json_safe(v) for k, v in parameters.items()
+                    if any(token in str(k).lower() for token in
+                           ("feature", "operator", "window", "field", "adjustment", "universe"))
+                }),
             },
             "result": None,
             "error": None,
