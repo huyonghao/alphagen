@@ -633,6 +633,113 @@ TASKS: Dict[str, Dict[str, Any]] = {}
 TASKS_LOCK = threading.RLock()
 
 
+def _task_log_limit_bytes() -> int:
+    """单个训练日志的最大磁盘占用；默认 10 MiB，最小允许 1 KiB。"""
+    try:
+        return max(1024, int(os.getenv("ALPHAGEN_TASK_LOG_MAX_BYTES", str(10 * 1024 * 1024))))
+    except (TypeError, ValueError):
+        return 10 * 1024 * 1024
+
+
+def _task_retention_limits() -> tuple[int, int]:
+    """历史任务保留策略：默认保留最近 30 天且最多 500 条终态任务。"""
+    try:
+        days = max(0, int(os.getenv("ALPHAGEN_TASK_RETENTION_DAYS", "30")))
+    except (TypeError, ValueError):
+        days = 30
+    try:
+        maximum = max(1, int(os.getenv("ALPHAGEN_TASK_MAX_HISTORY", "500")))
+    except (TypeError, ValueError):
+        maximum = 500
+    return days, maximum
+
+
+def _task_timestamp(task: Dict[str, Any]) -> datetime:
+    """解析任务时间；异常或缺失时回退到当前时间，避免误删未知记录。"""
+    raw = task.get("finished_at") or task.get("created_at")
+    if not raw:
+        return datetime.now()
+    try:
+        value = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if value.tzinfo is not None:
+            value = value.astimezone().replace(tzinfo=None)
+        return value
+    except (TypeError, ValueError):
+        return datetime.now()
+
+
+def _prune_task_history() -> Dict[str, int]:
+    """清理过期/超量的终态任务；queued/running 任务永不参与清理。"""
+    retention_days, max_history = _task_retention_limits()
+    terminal = {"done", "failed", "stopped", "timeout", "interrupted"}
+    candidates: Dict[str, Dict[str, Any]] = {}
+
+    # 以磁盘快照为准，兼容重启后尚未被 API 访问的历史任务。
+    for path in TASKS_DIR.glob("*.json"):
+        try:
+            item = json.loads(path.read_text(encoding="utf-8"))
+            task_id = str(item.get("id") or path.stem)
+            item["id"] = task_id
+            if item.get("status") in terminal:
+                candidates[task_id] = item
+        except (OSError, ValueError, TypeError):
+            continue
+
+    for task_id, item in TASKS.items():
+        if item.get("status") in terminal:
+            candidates[task_id] = item
+
+    now = datetime.now()
+    expired = set()
+    if retention_days > 0:
+        cutoff = now.timestamp() - retention_days * 86400
+        for task_id, item in candidates.items():
+            if _task_timestamp(item).timestamp() < cutoff:
+                expired.add(task_id)
+
+    remaining = [
+        (task_id, item) for task_id, item in candidates.items()
+        if task_id not in expired
+    ]
+    remaining.sort(key=lambda pair: _task_timestamp(pair[1]), reverse=True)
+    excess = {task_id for task_id, _ in remaining[max_history:]}
+    remove_ids = expired | excess
+
+    removed_files = 0
+    for task_id in remove_ids:
+        # Task IDs originate from server-generated IDs; still constrain deletion to flat names.
+        if not task_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in task_id):
+            continue
+        for suffix in (".json", ".log"):
+            target = TASKS_DIR / f"{task_id}{suffix}"
+            try:
+                target.unlink(missing_ok=True)
+                removed_files += 1
+            except OSError:
+                pass
+        TASKS.pop(task_id, None)
+
+    return {"removed_tasks": len(remove_ids), "removed_files": removed_files,
+            "remaining_history": len(candidates) - len(remove_ids)}
+
+
+def _persist_task(task: Dict[str, Any]) -> None:
+    """原子写入任务快照，避免服务重启时读到半截 JSON。"""
+    task_id = str(task.get("id", ""))
+    if not task_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in task_id):
+        raise ValueError("非法任务 ID")
+    target = TASKS_DIR / f"{task_id}.json"
+    temporary = TASKS_DIR / f".{task_id}.{uuid.uuid4().hex}.tmp"
+    try:
+        temporary.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(target)
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _task_limits() -> tuple[int, int]:
     """读取任务资源上限；默认最多 1 个训练任务，单任务最长 6 小时。
 
@@ -672,9 +779,11 @@ def _restore_tasks():
                 d["status"] = "interrupted"
                 d["error"] = "服务重启导致任务中断，请重新发起训练"
                 d["finished_at"] = d.get("finished_at") or datetime.now().isoformat()
+                _persist_task(d)
             TASKS[d["id"]] = d
         except Exception:
             pass
+    _prune_task_history()
 
 
 _restore_tasks()
@@ -894,6 +1003,7 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
     try:
         task["status"] = "running"
         task["started_at"] = datetime.now().isoformat()
+        _persist_task(task)
         env = os.environ.copy()
         env["PYTHONPATH"] = str(REPO_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
         # 方法专用敏感配置（如 LLM API key）通过环境变量注入子进程
@@ -927,10 +1037,25 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
         watchdog.start()
         lines = []
         entries = []  # 结构化日志条目（级别/时间戳/阶段/耗时），供前端着色
-        with open(log_path, "w") as lf:
+        log_limit = _task_log_limit_bytes()
+        log_bytes = 0
+        log_truncated = False
+        line_count = 0
+        with open(log_path, "w", encoding="utf-8", errors="replace") as lf:
             for line in proc.stdout:
-                lf.write(line)
+                encoded = line.encode("utf-8", errors="replace")
+                if log_bytes + len(encoded) <= log_limit:
+                    lf.write(line)
+                    log_bytes += len(encoded)
+                elif not log_truncated:
+                    marker = "\n[AlphaGen] 日志达到大小上限，后续内容不再写入磁盘。\n"
+                    marker_bytes = len(marker.encode("utf-8"))
+                    if log_bytes + marker_bytes <= log_limit:
+                        lf.write(marker)
+                        log_bytes += marker_bytes
+                    log_truncated = True
                 lf.flush()
+                line_count += 1
                 lines.append(line.rstrip())
                 if len(lines) > 500:
                     lines = lines[-500:]
@@ -947,6 +1072,10 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                         a, b = token.split("/", 1)
                         if a.isdigit() and b.isdigit() and int(b) > 0:
                             task["progress"] = min(100, round(int(a) / int(b) * 100, 1))
+                if line_count % 25 == 0:
+                    task["log_truncated"] = log_truncated
+                    task["log_bytes"] = log_bytes
+                    _persist_task(task)
         rc = proc.wait()
         watchdog_done.set()
         watchdog.join(timeout=0.2)
@@ -971,13 +1100,15 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                     break
             task["error"] = err_line
         task["finished_at"] = datetime.now().isoformat()
+        task["log_truncated"] = log_truncated
+        task["log_bytes"] = log_bytes
     except Exception as ex:
         task["status"] = "failed"
         task["error"] = f"{type(ex).__name__}: {ex}"
         task["log"] = [traceback.format_exc()[-500:]]
     finally:
         task["progress"] = 100 if task["status"] == "done" else task.get("progress", 0)
-        (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
+        _persist_task(task)
 
 
 @app.post("/api/train/start")
@@ -1010,7 +1141,7 @@ def train_start(req: TrainRequest):
                 "max_concurrent_tasks": max_concurrent,
             })
         TASKS[task_id] = task
-        (TASKS_DIR / f"{task_id}.json").write_text(json.dumps(task, ensure_ascii=False, indent=2))
+        _persist_task(task)
         _start_task_thread(task_id, cmd, env_overrides)
     return {"ok": True, "task_id": task_id, "command": task["command"],
             "resource_limits": {"max_concurrent_tasks": max_concurrent,
@@ -1063,6 +1194,7 @@ def train_stop(task_id: str):
         task["stop_requested"] = True
         task["status"] = "stopped"
         task["finished_at"] = datetime.now().isoformat()
+        _persist_task(task)
         try:
             os.kill(pid, 15)
         except ProcessLookupError:
