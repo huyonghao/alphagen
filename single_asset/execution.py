@@ -120,13 +120,18 @@ def _normalize_orders(orders: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
         qty = float(order.get("quantity", 0))
         if qty <= 0:
             raise ValueError(f"第 {i} 笔订单数量必须为正")
+        order_type = str(order.get("order_type", "market")).lower()
+        if order_type not in ("market", "limit"):
+            raise ValueError(f"第 {i} 笔订单类型非法: {order_type}（可选 market / limit）")
+        if order_type == "limit" and order.get("limit_price") in (None, ""):
+            raise ValueError(f"第 {i} 笔订单为限价单但缺少 limit_price")
         out.append({
             "date": str(order.get("date", ""))[:10],
             "symbol": str(order.get("symbol", "")),
             "side": side,
             "quantity": qty,
             "limit_price": order.get("limit_price"),
-            "order_type": str(order.get("order_type", "market")).lower(),
+            "order_type": order_type,
             "prev_close": order.get("prev_close"),
         })
     return out
@@ -215,11 +220,12 @@ def simulate_execution(
 
         # 可成交数量：按市场成交量 × 参与率限制
         capacity = volume * float(cfg["participation_rate"])
-        quantity = order["quantity"]
+        order_qty = order["quantity"]
+        quantity = order_qty
         if cfg["enforce_lot_size"]:
             quantity = round_lot(quantity, market)
             if quantity <= 0:
-                unfilled.append({**order, "unfilled_quantity": order["quantity"], "reason": "不足最小交易单位"})
+                unfilled.append({**order, "unfilled_quantity": order_qty, "reason": "不足最小交易单位"})
                 continue
         fill_qty = min(quantity, capacity)
         if cfg["enforce_lot_size"]:
@@ -230,7 +236,7 @@ def simulate_execution(
         if fill_qty < quantity and not cfg["allow_partial"]:
             unfilled.append({**order, "unfilled_quantity": order["quantity"], "reason": "部分成交被禁止"})
             continue
-        remaining = order["quantity"] - fill_qty
+        remaining = order_qty - fill_qty
 
         participation = fill_qty / volume if volume > 0 else 0.0
         impact_bps = predict_impact_bps(
@@ -262,10 +268,14 @@ def simulate_execution(
             "slippage_cost": round(slippage_cost, 6),
         })
         if remaining > 1e-9:
+            if quantity < order_qty and fill_qty >= quantity:
+                reason = "不足最小交易单位（零股未成交）"
+            else:
+                reason = "流动性部分成交" if cfg["allow_partial"] else "未全部成交"
             unfilled.append({
                 **order,
                 "unfilled_quantity": round(remaining, 6),
-                "reason": "流动性部分成交" if cfg["allow_partial"] else "未全部成交",
+                "reason": reason,
             })
         total_fee += fees["total_fee"]
         total_impact += impact_cost

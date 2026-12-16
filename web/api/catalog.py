@@ -519,6 +519,12 @@ FUYAO_FETCH_PARAMS = [
     {"key": "fmt", "label": "格式", "type": "select", "default": "csv", "options": ["csv", "parquet"]},
 ]
 
+# 同花顺 fuyao 标的检索参数（数据管理页动态渲染）
+FUYAO_SEARCH_PARAMS = [
+    {"key": "limit", "label": "检索条数上限", "type": "int", "default": 10, "min": 1, "max": 50, "step": 1,
+     "desc": "一次标的检索返回的最多候选数量"},
+]
+
 # ---------------------------------------------------------------------------
 # 4. 表达式示例（可一键载入工作台）
 # ---------------------------------------------------------------------------
@@ -556,6 +562,7 @@ CATALOG = {
     "backtest_params": BACKTEST_PARAMS,
     "data_gen_params": DATA_GEN_PARAMS,
     "fuyao_fetch_params": FUYAO_FETCH_PARAMS,
+    "fuyao_search_params": FUYAO_SEARCH_PARAMS,
     "evaluate_params": EVAL_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,
     "markets": list_markets(),

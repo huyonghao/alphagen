@@ -34,7 +34,7 @@
 | 看板 | React + FastAPI 九页面，由 catalog 动态渲染，参数零硬编码 |
 | 性能 | 坐标下降权重求解、纯 torch 秩次、求值缓存、滚动向量化等（实测见 ARCHIVE 第 17 章） |
 | 依赖 | Python 3.15 + 最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），已移除冒牌 qlib |
-| 测试 | 后端 396 项 pytest + 前端 66 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 400 项 pytest + 前端 67 项 vitest，前后端全覆盖契约守护 |
 
 ## 2. 快速开始
 
@@ -190,8 +190,8 @@ web\start.bat                # Windows 双击即可
 ## 10. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 396 项
-cd web/frontend && pnpm test               # 前端 66 项（vitest）
+python -m pytest tests/ -q                 # 后端 400 项
+cd web/frontend && pnpm test               # 前端 67 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```
 

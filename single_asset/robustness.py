@@ -189,21 +189,28 @@ def analyze_strategy_returns(
     - 二维数组 [T, N]：横截面多个候选策略，计算 PBO，并对样本外平均组合/最优策略计算 DSR。
     """
     arr = np.asarray(returns, dtype=float)
+    if arr.ndim == 2 and arr.shape[1] == 1:
+        # [T, 1] 视作单策略，避免 PBO 无意义报错
+        arr = arr[:, 0]
     if arr.ndim == 1:
-        sr, skew, kurt, _ = _moment_stats(arr)
+        clean = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        sr, skew, kurt, _ = _moment_stats(clean)
         annual_sr = sr * sqrt(annualization)
         dsr = deflated_sharpe_ratio(
-            annual_sr, arr.size, n_trials or 1, skew, kurt, annualization
+            annual_sr, clean.size, n_trials or 1, skew, kurt, annualization
         )
         return {"pbo": None, "dsr": dsr, "n_series": 1}
     if arr.ndim != 2:
         raise ValueError("returns 必须是一维或二维数组")
+    if arr.shape[0] < 2 or arr.shape[1] < 1:
+        raise ValueError("returns 至少需要 2 行且 1 列")
     n_obs, n_series = arr.shape
+    arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     pbo = probability_of_backtest_overfitting(
         arr, n_splits=n_splits, max_combinations=max_combinations
     )
     # 用等权组合收益代表整体，同时给出逐个策略的 DSR 最大值作为多重检验版本
-    equal_weight = np.nanmean(arr, axis=1)
+    equal_weight = np.mean(arr, axis=1)
     sr, skew, kurt, _ = _moment_stats(equal_weight)
     trials = n_trials or n_series
     dsr_equal = deflated_sharpe_ratio(

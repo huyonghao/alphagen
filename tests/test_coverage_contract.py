@@ -254,3 +254,14 @@ def test_settings_renders_all_runtime_config_keys():
     tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Settings.tsx").read_text(encoding="utf-8")
     assert "Object.entries(schema)" in tsx, "设置页未由后端 config schema 动态渲染"
     assert 'startsWith("TASK_")' in tsx, "设置页未分组展示任务资源配置"
+
+
+def test_fuyao_search_params_cover_request_and_are_rendered():
+    from web.api.main import FuyaoSearchRequest
+    from web.api.catalog import CATALOG
+
+    keys = {p["key"] for p in CATALOG["fuyao_search_params"]}
+    missing = set(FuyaoSearchRequest.model_fields) - {"q", "api_key"} - keys
+    assert missing == set(), f"FuyaoSearchRequest 字段未在 catalog 暴露: {sorted(missing)}"
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Data.tsx").read_text(encoding="utf-8")
+    assert "fuyao_search_params" in tsx and "searchLimit" in tsx

@@ -185,6 +185,7 @@ export default function Data() {
 
         <FuyaoCard
           params={catalog?.fuyao_fetch_params || []}
+          searchParams={catalog?.fuyao_search_params || []}
           values={fuyao}
           onChange={setFuyao}
           onFetched={(d) => { setReport({ name: d.name, data: d.report }); load() }}
@@ -232,13 +233,16 @@ export default function Data() {
 }
 
 export function FuyaoCard({
-  params, values, onChange, onFetched,
+  params, searchParams = [], values, onChange, onFetched,
 }: {
   params: ParamDef[]
+  searchParams?: ParamDef[]
   values: Record<string, any>
   onChange: (v: Record<string, any>) => void
   onFetched: (d: any) => void
 }) {
+  const limitParam = searchParams.find((p) => p.key === "limit")
+  const [searchLimit, setSearchLimit] = React.useState<number>(Number(limitParam?.default ?? 10))
   const [query, setQuery] = React.useState("")
   const [hits, setHits] = React.useState<any[]>([])
   const [searching, setSearching] = React.useState(false)
@@ -257,7 +261,7 @@ export function FuyaoCard({
     if (!configured) { setErr("请先在下方填入 API Key（本次使用，不会保存）"); return }
     setSearching(true); setErr("")
     try {
-      const d = await api.fuyaoSearch(query.trim(), apiKey, 10)
+      const d = await api.fuyaoSearch(query.trim(), apiKey, searchLimit)
       setHits(d.items || [])
     } catch (e: any) {
       setErr(e.message || "检索失败"); setHits([])
@@ -305,6 +309,20 @@ export function FuyaoCard({
               {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
             </Button>
           </div>
+          {limitParam && (
+            <div className="flex items-center gap-2">
+              <Label className="text-[11px]" title={limitParam.desc}>{limitParam.label}</Label>
+              <Input
+                type="number"
+                className="h-7 w-20 text-xs"
+                min={limitParam.min}
+                max={limitParam.max}
+                step={limitParam.step}
+                value={searchLimit}
+                onChange={(e) => setSearchLimit(Math.max(1, parseInt(e.target.value) || 1))}
+              />
+            </div>
+          )}
           {hits.length > 0 && (
             <div className="max-h-28 overflow-auto rounded-md border">
               {hits.map((h, i) => (

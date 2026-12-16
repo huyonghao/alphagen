@@ -812,3 +812,62 @@ def test_experiment_registry_redacts_secrets_and_methods_write_manifests(tmp_pat
         assert "naive_single" in listed["items"][0]["run_dir"]
     finally:
         M.OUT_DIR = original
+
+
+def test_robustness_handles_nan_and_single_column_matrix():
+    import numpy as np
+    from single_asset.robustness import analyze_strategy_returns
+
+    rng = np.random.default_rng(3)
+    mat = rng.normal(0.0005, 0.01, (120, 1))
+    res = analyze_strategy_returns(mat)
+    assert res["pbo"] is None and res["n_series"] == 1
+    assert 0.0 <= res["dsr"]["deflated_sharpe"] <= 1.0
+
+    dirty = rng.normal(0.0005, 0.01, (120, 3))
+    dirty[5, 1] = np.nan
+    dirty[10, 2] = np.inf
+    res2 = analyze_strategy_returns(dirty, n_splits=4)
+    assert res2["pbo"]["pbo"] >= 0.0
+    assert np.isfinite(res2["dsr"]["deflated_sharpe"])
+    assert np.isfinite(res2["dsr_best"]["sharpe"])
+
+
+def test_evaluate_request_rejects_out_of_range_params():
+    from fastapi.testclient import TestClient
+    from web.api.main import app
+
+    client = TestClient(app)
+    base = {"expression": "Close", "data": ""}
+    assert client.post("/api/expression/evaluate", json={**base, "target_horizon": 0}).status_code == 422
+    assert client.post("/api/expression/evaluate", json={**base, "ic_period": 999}).status_code == 422
+    assert client.post("/api/expression/evaluate", json={**base, "max_backtrack_days": 1}).status_code == 422
+
+
+def test_execution_validates_order_type_and_reports_lot_remainder():
+    import pandas as pd
+    from single_asset.execution import simulate_execution
+
+    bars = pd.DataFrame({
+        "date": ["2020-01-02"], "symbol": ["A"], "open": [10.0], "high": [10.5],
+        "low": [9.5], "close": [10.0], "volume": [100000.0],
+    })
+    try:
+        simulate_execution([{"date": "2020-01-02", "symbol": "A", "side": "buy", "quantity": 100, "order_type": "stop"}], bars)
+    except ValueError as ex:
+        assert "订单类型非法" in str(ex)
+    else:
+        raise AssertionError("非法订单类型应被拒绝")
+    try:
+        simulate_execution([{"date": "2020-01-02", "symbol": "A", "side": "buy", "quantity": 100, "order_type": "limit"}], bars)
+    except ValueError as ex:
+        assert "limit_price" in str(ex)
+    else:
+        raise AssertionError("限价单缺少限价应被拒绝")
+
+    res = simulate_execution(
+        [{"date": "2020-01-02", "symbol": "A", "side": "buy", "quantity": 150, "order_type": "market"}],
+        bars, config={"market": "CN", "enforce_lot_size": True},
+    )
+    assert res["summary"]["filled_quantity"] == 100
+    assert res["unfilled"][0]["reason"] == "不足最小交易单位（零股未成交）"

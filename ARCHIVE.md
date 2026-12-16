@@ -873,3 +873,12 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **数据治理边界修复**：`universe.validate_universe` 在部分上市日缺失时仍校验已有上市/退市日组合；`corporate_actions.validate_corporate_actions` 保留 symbol 缺失值并 `groupby(dropna=False)`，事件表 symbol 列整列为空时回退为全标的处理。
 - **全方法实验清单**：`ExperimentRegistry.record` 统一在 `<save_dir>/experiments/<name>_<timestamp>/experiment.json` 写清单，GP/LLM（`all_methods`）、Alpha158+LGBM、Naive 入口均接入并回传 `experiment_path`；`ExperimentRegistry` 自动脱敏 `api_key/secret/password/token` 字段，密钥不落盘。
 - **测试**：新增非法配置拒绝且不污染测试、股票池部分日期缺失校验测试、公司行为空 symbol 列测试、实验清单脱敏与 Naive 清单生成/后端扫描测试。
+
+
+### 18.7 稳健性/评估/撮合边界加固与 fuyao 检索参数目录化
+
+- **稳健性边界**：`analyze_strategy_returns` 将 `[T,1]` 矩阵视为单策略（PBO 返回 None），二维矩阵统一 `nan_to_num` 后再计算 PBO/DSR，避免 NaN/inf 导致 argmax 与 Sharpe 失效。
+- **评估参数校验**：`EvaluateRequest` 的 `target_horizon`(1~60)、`ic_period`(1~120)、`max_backtrack_days`(20~120) 加 pydantic 范围约束，非法请求 422。
+- **撮合边界**：订单类型仅允许 market/limit（限价单必须带 limit_price）；最小交易单位取整导致的零股未成交单独标注原因，不再误报为流动性部分成交。
+- **参数目录化**：`fuyao_search_params` 登记标的检索 `limit`（1~50，默认 10），前端检索条数上限由 catalog 动态渲染并随请求发送；知识库新增表单的默认分类改为按 `catalog.knowledge_categories` 校准。
+- **测试**：新增 NaN/单列稳健性测试、评估参数 422 测试、订单类型/零股测试、fuyao 检索参数契约与前端测试。

@@ -176,6 +176,7 @@ export type Catalog = {
   backtest_params: ParamDef[]
   data_gen_params: ParamDef[]
   fuyao_fetch_params: ParamDef[]
+  fuyao_search_params: ParamDef[]
   evaluate_params: ParamDef[]
   expression_presets: { name: string; expr: string }[]
   markets: MarketDef[]

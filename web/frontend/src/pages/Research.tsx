@@ -241,7 +241,14 @@ export default function Research() {
       setQueueCfg(initParams(c.queue_params))
       setExpCfg(initParams(c.experiment_params))
       const defaultSource = ((c.knowledge_params || []) as ParamDef[]).find((p: ParamDef) => p.key === "source")?.default
-      if (defaultSource) setKbForm((f) => ({ ...f, source: String(defaultSource) }))
+      const firstCategory = c.knowledge_categories?.[0]?.key
+      setKbForm((f) => ({
+        ...f,
+        source: defaultSource ? String(defaultSource) : f.source,
+        category: firstCategory && !c.knowledge_categories.some((x: { key: string }) => x.key === f.category)
+          ? firstCategory
+          : f.category,
+      }))
     }).catch(() => {})
     api.markets().then((d) => {
       setMarkets(d.items || [])

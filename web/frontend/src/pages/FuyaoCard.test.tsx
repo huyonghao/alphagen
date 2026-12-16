@@ -91,6 +91,24 @@ describe('FuyaoCard — 交互', () => {
     expect(screen.getByText(/请先在下方填入 API Key/)).toBeInTheDocument()
   })
 
+  it('检索条数上限由 catalog.fuyao_search_params 驱动并随检索发送', async () => {
+    ;(api.fuyaoSearch as any).mockResolvedValue({ items: [] })
+    const values = { ...baseValues, api_key: 'front-key' }
+    render(
+      <FuyaoCard
+        params={params as any}
+        searchParams={[{ key: 'limit', label: '检索条数上限', type: 'int', default: 10, min: 1, max: 50, step: 1, desc: '上限' }] as any}
+        values={values} onChange={vi.fn()} onFetched={vi.fn()}
+      />
+    )
+    fireEvent.change(screen.getByPlaceholderText('如：贵州茅台 / 600519'), { target: { value: '茅台' } })
+    const label = screen.getByText('检索条数上限')
+    const input = label.parentElement!.querySelector('input') as HTMLInputElement
+    fireEvent.change(input, { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: '' }))
+    await waitFor(() => expect(api.fuyaoSearch).toHaveBeenCalledWith('茅台', 'front-key', 3))
+  })
+
   it('拉取成功触发 onFetched 回调', async () => {
     ;(api.fuyaoFetch as any).mockResolvedValue({ ok: true, name: 'kline.csv', report: { ok: true } })
     const onFetched = vi.fn()
