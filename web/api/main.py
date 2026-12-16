@@ -11,6 +11,8 @@ import sys
 import json
 import uuid
 import hmac
+import time
+import functools
 import subprocess
 import threading
 import traceback
@@ -50,6 +52,7 @@ from web.api.training import (
     _restore_tasks, _run_task, _single_asset_args, _start_task_thread,
     _task_limits, _task_log_limit_bytes, _task_retention_limits,
     _terminate_process_tree, redact_env, redact_sensitive,
+    _display_command, scrub_command_text,
 )
 
 # 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
@@ -77,6 +80,24 @@ async def require_api_key(request: Request, call_next):
                 headers={"WWW-Authenticate": "Bearer"},
             )
     return await call_next(request)
+
+
+@app.middleware("http")
+async def rate_limit_writes(request: Request, call_next):
+    """写操作按来源限流（默认关闭，设置 ALPHAGEN_RATE_LIMIT_PER_MIN 后生效）。"""
+    limit = _rate_limit_per_min()
+    if (limit > 0 and request.method in ("POST", "PUT", "DELETE", "PATCH")
+            and request.url.path.startswith("/api/")
+            and request.url.path != "/api/health"):
+        host = request.client.host if request.client else "unknown"
+        if not _check_rate_limit(host, limit):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": f"请求过于频繁，每分钟最多 {limit} 次写操作，请稍后重试"},
+                headers={"Retry-After": "60"},
+            )
+    return await call_next(request)
+
 
 # 生产环境通过 ALPHAGEN_CORS_ORIGINS 显式配置前端来源，逗号分隔。
 # 默认仅允许本机开发地址，避免将带凭据的 API 暴露给任意网站。
@@ -115,12 +136,77 @@ def _load_persisted_market_rules() -> None:
 _load_persisted_market_rules()
 
 
+_MARKET_RULES_LOCK = threading.RLock()
+
+
 def _persist_market_rules() -> None:
+    """原子落盘市场规则：唯一临时文件 + 全局锁，写失败清理临时文件。"""
     from single_asset.markets import dump_market_overrides
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = MARKET_RULES_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(dump_market_overrides(), ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(MARKET_RULES_PATH)
+    with _MARKET_RULES_LOCK:
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = MARKET_RULES_PATH.with_name(f".{MARKET_RULES_PATH.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(dump_market_overrides(), ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, MARKET_RULES_PATH)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _scrub_local_path(value: Any) -> Any:
+    """把服务器本地绝对路径收敛为逻辑标识，避免在接口响应中泄漏目录结构。"""
+    if not isinstance(value, str) or not value or not os.path.isabs(value):
+        return value
+    try:
+        resolved = Path(value).resolve()
+    except OSError:
+        return Path(value).name
+    roots = [
+        (Path(DATA_DIR).resolve(), "data_uploads"),
+        (Path(DEMO_DIR).resolve(), "demo"),
+        (Path(OUT_DIR).resolve(), "out"),
+        (REPO_ROOT.resolve(), ""),
+    ]
+    for root, prefix in roots:
+        try:
+            rel = resolved.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        return f"{prefix}/{rel}" if prefix else rel
+    return resolved.name
+
+
+def _scrub_paths_in_result(value: Any) -> Any:
+    """递归清洗结果对象中带 path 字段的绝对路径（任务结果/实验清单展示用）。"""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if isinstance(item, str) and "path" in str(key).lower() and os.path.isabs(item):
+                out[key] = _scrub_local_path(item)
+            else:
+                out[key] = _scrub_paths_in_result(item)
+        return out
+    if isinstance(value, list):
+        return [_scrub_paths_in_result(item) for item in value]
+    return value
+
+
+def _sanitize_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
+    """实验清单对外展示前清洗绝对路径（兼容历史清单里已写入的绝对路径）。"""
+    if not isinstance(manifest, dict):
+        return manifest
+    out = dict(manifest)
+    dataset = out.get("dataset")
+    if isinstance(dataset, dict) and dataset.get("path"):
+        dataset = dict(dataset)
+        dataset["path"] = _scrub_local_path(dataset["path"])
+        out["dataset"] = dataset
+    result = out.get("result")
+    if isinstance(result, dict):
+        out["result"] = _scrub_paths_in_result(result)
+    return out
 
 
 # ===========================================================================
@@ -212,8 +298,10 @@ def _debug_errors() -> bool:
 
 
 # ---- 重计算并发闸门：防止公网并发压垮 CPU/内存 ----
-_COMPUTE_LOCK = threading.Lock()
+_COMPUTE_COND = threading.Condition()
 _COMPUTE_ACTIVE = 0
+# 队列后台任务通过线程局部变量声明"可等待名额秒数"；HTTP 请求默认 0（快速失败 429）
+_COMPUTE_WAIT = threading.local()
 
 
 def _compute_limit() -> int:
@@ -231,30 +319,181 @@ def _compute_limit() -> int:
 
 @contextmanager
 def _compute_slot():
-    """占用一个重计算名额；超过上限快速返回 429，避免请求堆积。"""
+    """占用一个重计算名额；HTTP 请求超过上限快速返回 429，队列任务可短暂等待。"""
     global _COMPUTE_ACTIVE
-    with _COMPUTE_LOCK:
-        limit = _compute_limit()
-        if _COMPUTE_ACTIVE >= limit:
-            raise HTTPException(429, {
-                "detail": "计算资源繁忙，请稍后重试",
-                "active": _COMPUTE_ACTIVE,
-                "max_concurrent": limit,
-            })
+    wait_seconds = float(getattr(_COMPUTE_WAIT, "seconds", 0.0) or 0.0)
+    deadline = time.monotonic() + wait_seconds
+    limit = _compute_limit()
+    with _COMPUTE_COND:
+        while _COMPUTE_ACTIVE >= limit:
+            remaining = deadline - time.monotonic()
+            if wait_seconds <= 0 or remaining <= 0:
+                raise HTTPException(429, {
+                    "detail": "计算资源繁忙，请稍后重试",
+                    "active": _COMPUTE_ACTIVE,
+                    "max_concurrent": limit,
+                })
+            _COMPUTE_COND.wait(min(remaining, 0.5))
+            limit = _compute_limit()
         _COMPUTE_ACTIVE += 1
     try:
         yield
     finally:
-        with _COMPUTE_LOCK:
+        with _COMPUTE_COND:
             _COMPUTE_ACTIVE = max(0, _COMPUTE_ACTIVE - 1)
+            _COMPUTE_COND.notify()
 
 
 _COMPUTE_ACTIVE  # noqa: B018 - 暴露给测试/诊断
 
 
 def _compute_active_count() -> int:
-    with _COMPUTE_LOCK:
+    with _COMPUTE_COND:
         return _COMPUTE_ACTIVE
+
+
+def _gated(func):
+    """给同步路由加计算闸门装饰器（保留 FastAPI 可识别的签名）。"""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        with _compute_slot():
+            return func(*args, **kwargs)
+    return wrapper
+
+
+def _expression_max_chars() -> int:
+    raw = os.getenv("ALPHAGEN_MAX_EXPRESSION_CHARS", "").strip()
+    try:
+        return max(64, int(raw)) if raw else 2000
+    except ValueError:
+        return 2000
+
+
+def _allowed_operator_names():
+    """运行时配置里启用的算子集合；配置缺失/损坏时返回 None（不限制）。"""
+    from alphagen.data import expression as E
+    try:
+        names = config_store.load_config().get("OPERATORS")
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(names, list) or not names:
+        return None
+    known = {op.__name__ for op in E.Operators}
+    allowed = {str(name) for name in names if str(name) in known}
+    return allowed or None
+
+
+def _check_expression_safety(expr_text: str, parsed: Any = None) -> None:
+    """校验表达式长度上限与运行时算子白名单（设置页「默认算子集合」对 Web 同样生效）。"""
+    from alphagen.data import expression as E
+
+    text = str(expr_text or "").strip()
+    if not text:
+        return
+    limit = _expression_max_chars()
+    if len(text) > limit:
+        raise HTTPException(400, f"表达式过长（最多 {limit} 字符）")
+    allowed = _allowed_operator_names()
+    if allowed is None:
+        return
+    try:
+        tree = parsed if parsed is not None else _make_parser().parse(text)
+    except Exception:  # noqa: BLE001 - 解析错误由调用方按原有口径处理
+        return
+    used = set()
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, E.Operator):
+            used.add(type(node).__name__)
+            stack.extend(getattr(node, "operands", ()) or ())
+    blocked = sorted(used - allowed)
+    if blocked:
+        raise HTTPException(
+            400,
+            f"表达式使用了未启用的算子: {', '.join(blocked)}（可在设置页调整「默认算子集合」）",
+        )
+
+
+# ---- 只读 DataFrame 缓存：避免校验/预览/模拟反复全量解析同一文件 ----
+_FRAME_CACHE: "OrderedDict[tuple, Any]" = OrderedDict()
+_FRAME_CACHE_LOCK = threading.Lock()
+_FRAME_CACHE_MAX = 4
+
+
+def _read_frame_cached(path: Path):
+    from single_asset.data import read_frame
+
+    try:
+        stat = path.stat()
+        fingerprint = (str(path), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        return read_frame(path)
+    with _FRAME_CACHE_LOCK:
+        if fingerprint in _FRAME_CACHE:
+            _FRAME_CACHE.move_to_end(fingerprint)
+            return _FRAME_CACHE[fingerprint].copy()
+    df = read_frame(path)
+    with _FRAME_CACHE_LOCK:
+        _FRAME_CACHE[fingerprint] = df
+        _FRAME_CACHE.move_to_end(fingerprint)
+        while len(_FRAME_CACHE) > _FRAME_CACHE_MAX:
+            _FRAME_CACHE.popitem(last=False)
+    return df.copy()
+
+
+# ---- 上传/生成数据的总存储配额与写操作限流 ----
+def _upload_storage_limit_bytes() -> int:
+    raw = os.getenv("ALPHAGEN_MAX_UPLOAD_STORAGE_MB", "").strip()
+    try:
+        mb = int(raw) if raw else 1024
+    except ValueError:
+        mb = 1024
+    return max(1, mb) * 1024 * 1024
+
+
+def _data_dir_usage_bytes(data_dir: Path | None = None) -> int:
+    root = Path(data_dir) if data_dir is not None else Path(DATA_DIR)
+    total = 0
+    try:
+        for item in root.iterdir():
+            if item.is_file():
+                try:
+                    total += item.stat().st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _rate_limit_per_min() -> int:
+    raw = os.getenv("ALPHAGEN_RATE_LIMIT_PER_MIN", "").strip()
+    try:
+        return max(0, int(raw)) if raw else 0
+    except ValueError:
+        return 0
+
+
+_RATE_LOCK = threading.Lock()
+_RATE_BUCKETS: Dict[str, List[float]] = {}
+
+
+def _check_rate_limit(client_key: str, limit: int) -> bool:
+    """按来源做固定 60 秒窗口限流（仅写操作）；返回 False 表示超限。"""
+    now = time.monotonic()
+    cutoff = now - 60.0
+    with _RATE_LOCK:
+        bucket = _RATE_BUCKETS.setdefault(client_key, [])
+        bucket[:] = [ts for ts in bucket if ts > cutoff]
+        if len(bucket) >= limit:
+            return False
+        bucket.append(now)
+        # 轻量清理：桶数量过大时移除已过期键
+        if len(_RATE_BUCKETS) > 2048:
+            for key in [k for k, v in _RATE_BUCKETS.items() if not v or v[-1] <= cutoff]:
+                _RATE_BUCKETS.pop(key, None)
+        return True
 
 
 # ---- 只读数据缓存：按文件 mtime/size 缓存解析后的张量，避免重复解析 ----
@@ -294,6 +533,10 @@ def _task_snapshot(task: Dict[str, Any]) -> Dict[str, Any]:
     snap = copy.deepcopy(task)
     if isinstance(snap.get("params"), dict):
         snap["params"] = redact_sensitive(snap["params"])
+    if "command" in snap:
+        snap["command"] = scrub_command_text(snap["command"])
+    if isinstance(snap.get("result"), dict):
+        snap["result"] = _scrub_paths_in_result(snap["result"])
     return snap
 
 
@@ -420,6 +663,7 @@ def parse_expression(req: ParseRequest):
     expr = req.expression.strip()
     if not expr:
         raise HTTPException(400, "表达式为空")
+    _check_expression_safety(expr)
     try:
         parser = _make_parser()
         e = parser.parse(expr)
@@ -436,6 +680,7 @@ def evaluate_expression(req: EvaluateRequest):
 
 
 def _evaluate_expression_impl(req: EvaluateRequest):
+    _check_expression_safety(req.expression)
     try:
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
@@ -459,6 +704,7 @@ def _evaluate_expression_impl(req: EvaluateRequest):
 
         parser = _make_parser()
         e = parser.parse(req.expression.strip())
+        _check_expression_safety(req.expression, parsed=e)
         ic = calc.calc_single_IC_ret(e)
         ric = calc.calc_single_rIC_ret(e)
         icir = calc.calc_icir(e, period=req.ic_period)
@@ -522,12 +768,17 @@ def _validate_uploaded(df) -> Dict[str, Any]:
 
 @app.post("/api/data/upload")
 async def data_upload(file: UploadFile = File(...)):
+    from starlette.concurrency import run_in_threadpool
+
     safe = Path(file.filename or "upload.csv").name
     dest = DATA_DIR / safe
-    # 流式分块读取并限制总大小，防止恶意大文件一次性读入内存导致 OOM
-    tmp = DATA_DIR / ("__uploading__" + safe)
+    # 唯一临时名：并发上传同名文件不会共用同一个临时文件互相截断
+    tmp = DATA_DIR / f"__uploading__{uuid.uuid4().hex}__{safe}"
     total = 0
+    quota = _upload_storage_limit_bytes()
+    existing_usage = _data_dir_usage_bytes()
     try:
+        # 流式分块读取并限制单文件大小与目录总配额，防止恶意大文件导致 OOM/磁盘写满
         with open(tmp, "wb") as f:
             while True:
                 chunk = await file.read(1024 * 1024)
@@ -535,46 +786,56 @@ async def data_upload(file: UploadFile = File(...)):
                     break
                 total += len(chunk)
                 if total > MAX_UPLOAD_BYTES:
-                    f.close()
-                    tmp.unlink(missing_ok=True)
                     raise HTTPException(
                         413,
                         f"文件超过 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限，已拒绝",
                     )
+                if existing_usage + total > quota:
+                    raise HTTPException(
+                        413,
+                        f"数据目录存储配额不足（上限 {quota // (1024 * 1024)}MB），请先清理旧文件",
+                    )
                 f.write(chunk)
-    except HTTPException:
-        raise
 
-    try:
-        from single_asset.data import read_frame
-        df = read_frame(tmp)
-    except Exception as ex:
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(400, f"文件无法解析为数据表: {ex}")
+        try:
+            from single_asset.data import read_frame
+            # 解析与校验是同步 CPU/IO 工作，放线程池执行避免阻塞事件循环
+            df = await run_in_threadpool(read_frame, tmp)
+        except HTTPException:
+            raise
+        except Exception as ex:
+            raise HTTPException(400, f"文件无法解析为数据表: {ex}")
 
-    report = _validate_uploaded(df)
-    if not report.get("ok"):
-        # 两种口径都不可用：拒绝导入，附诊断报告
-        tmp.unlink(missing_ok=True)
-        raise HTTPException(
-            400,
-            {
-                "detail": "数据校验未通过，已拒绝导入（该数据在挖掘时必然失败）",
-                "report": report,
-            },
-        )
-    # 校验通过：落盘并返回报告（含警告）
-    tmp.replace(dest)
-    return {
-        "ok": True,
-        "name": safe,
-        "rows": len(df),
-        "columns": [str(c) for c in df.columns],
-        "report": report,
-    }
+        report = await run_in_threadpool(_validate_uploaded, df)
+        if not report.get("ok"):
+            # 两种口径都不可用：拒绝导入，附诊断报告
+            raise HTTPException(
+                400,
+                {
+                    "detail": "数据校验未通过，已拒绝导入（该数据在挖掘时必然失败）",
+                    "report": report,
+                },
+            )
+        # 校验通过：原子替换落盘并返回报告（含警告）
+        overwritten = dest.exists()
+        os.replace(tmp, dest)
+        return {
+            "ok": True,
+            "name": safe,
+            "rows": len(df),
+            "columns": [str(c) for c in df.columns],
+            "report": report,
+            "overwritten": overwritten,
+        }
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 @app.get("/api/data/validate")
+@_gated
 def data_validate(name: str = "", mode: str = "auto"):
     """对已上传 / 示例数据做导入校验。
 
@@ -582,11 +843,10 @@ def data_validate(name: str = "", mode: str = "auto"):
     """
     path = _resolve_data_path(name)
     try:
-        from single_asset.data import read_frame
         from single_asset.validate import (
             validate_frame, validate_single, validate_cross,
         )
-        df = read_frame(path)
+        df = _read_frame_cached(path)
         if mode == "single":
             return {"ok": True, "name": path.name, "mode": "single",
                     "result": validate_single(df)}
@@ -602,18 +862,24 @@ def data_validate(name: str = "", mode: str = "auto"):
 
 
 @app.post("/api/data/generate")
+@_gated
 def data_generate(req: GenerateDataRequest):
     import numpy as np
     import pandas as pd
-    np.random.seed(req.seed)
+    # 独立 RNG，避免污染同进程其他计算的全局随机状态
+    rng = np.random.default_rng(req.seed)
     n = req.n_days
+    estimated = max(1, n) * 160
+    quota = _upload_storage_limit_bytes()
+    if _data_dir_usage_bytes() + estimated > quota:
+        raise HTTPException(413, f"数据目录存储配额不足（上限 {quota // (1024 * 1024)}MB），请先清理旧文件")
     dates = pd.bdate_range(req.start, periods=n)
-    ret = np.random.normal(req.drift, req.volatility, n)
+    ret = rng.normal(req.drift, req.volatility, n)
     close = req.start_price * np.exp(np.cumsum(ret))
-    open_ = close * (1 + np.random.normal(0, req.open_noise, n))
-    high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, req.hl_noise, n)))
-    low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, req.hl_noise, n)))
-    volume = np.random.lognormal(req.volume_mu, req.volume_sigma, n)
+    open_ = close * (1 + rng.normal(0, req.open_noise, n))
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, req.hl_noise, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, req.hl_noise, n)))
+    volume = rng.lognormal(req.volume_mu, req.volume_sigma, n)
     df = pd.DataFrame({
         "date": dates.strftime("%Y-%m-%d"),
         "open": open_, "high": high, "low": low,
@@ -676,11 +942,11 @@ def data_fuyao_fetch(req: FuyaoFetchRequest):
 
 
 @app.get("/api/data/preview")
+@_gated
 def data_preview(name: str = "", rows: int = 30):
     path = _resolve_data_path(name)
     try:
-        from single_asset.data import read_frame
-        df = read_frame(path)
+        df = _read_frame_cached(path)
         head = df.head(rows).copy()
         # 日期列转字符串
         for c in head.columns:
@@ -705,7 +971,7 @@ def train_start(req: TrainRequest):
     cmd = _build_command(req.method, req.params)
     env_overrides = _param_env(req.method, req.params)
     if req.dry_run:
-        return {"ok": True, "dry_run": True, "command": " ".join(cmd),
+        return {"ok": True, "dry_run": True, "command": _display_command(cmd),
                 "env": redact_env(env_overrides)}
     task_id = datetime.now().strftime("%Y%m%d%H%M%S") + "_" + uuid.uuid4().hex[:6]
     task = {
@@ -714,7 +980,7 @@ def train_start(req: TrainRequest):
         "method_name": next((m["name"] for m in CATALOG["methods"] if m["key"] == req.method), req.method),
         # 内存与接口中同样不保留明文密钥；真实密钥只进入子进程环境变量
         "params": redact_sensitive(req.params),
-        "command": " ".join(cmd),
+        "command": _display_command(cmd),
         "status": "queued",
         "progress": 0.0,
         "log": [],
@@ -753,8 +1019,11 @@ def train_list(
         )
         total = len(items)
         page = items[offset:offset + limit]
-        summaries = [{k: v for k, v in _task_snapshot(task).items() if k not in {"log", "log_entries"}}
-                     for task in page]
+        summaries = [
+            {k: v for k, v in _task_snapshot(task).items()
+             if k not in {"log", "log_entries", "result"}}
+            for task in page
+        ]
     return {
         "items": summaries,
         "total": total,
@@ -1049,6 +1318,7 @@ def _run_backtest_impl(req: BacktestRequest):
         expr_used = req.expression.strip()
         if expr_used:
             e = _make_parser().parse(expr_used)
+            _check_expression_safety(expr_used, parsed=e)
         else:
             e = Ref(close_f, 20) / close_f - 1.0
             expr_used = str(e)
@@ -1213,9 +1483,20 @@ def methods_compare():
 # ===========================================================================
 # 7.5 扩展研究能力：稳健性检验 / 多市场 / 撮合 / 公司行为 / 知识库 / 队列
 # ===========================================================================
+_KNOWLEDGE_LOCK = threading.Lock()
+_KNOWLEDGE_CACHE: Dict[str, Any] = {}
+
+
 def _knowledge_base():
+    """返回按路径缓存的单例；共享实例才能让内部 RLock 跨请求生效。"""
     from single_asset.knowledge_base import FactorKnowledgeBase
-    return FactorKnowledgeBase(KNOWLEDGE_PATH)
+    key = str(KNOWLEDGE_PATH)
+    with _KNOWLEDGE_LOCK:
+        kb = _KNOWLEDGE_CACHE.get(key)
+        if kb is None:
+            kb = FactorKnowledgeBase(KNOWLEDGE_PATH)
+            _KNOWLEDGE_CACHE[key] = kb
+        return kb
 
 
 def _save_governed_frame(df, output: str, default_stem: str) -> str:
@@ -1223,6 +1504,7 @@ def _save_governed_frame(df, output: str, default_stem: str) -> str:
 
 
 @app.post("/api/robustness/analyze")
+@_gated
 def robustness_analyze(req: RobustnessRequest):
     """PBO + Deflated Sharpe Ratio 稳健性检验。"""
     try:
@@ -1250,11 +1532,20 @@ def markets_list():
 @app.post("/api/markets/update")
 def markets_update(req: MarketUpdateRequest):
     """维护市场规则（费率/交易单位/涨跌停/节假日等），落盘持久化。"""
-    from single_asset.markets import MarketError, update_market_rules, list_markets
+    from single_asset.markets import (
+        MarketError, dump_market_overrides, list_markets,
+        load_market_overrides, update_market_rules,
+    )
     try:
-        item = update_market_rules(req.code, req.changes)
-        _persist_market_rules()
-        return {"ok": True, "item": item, "items": list_markets()}
+        with _MARKET_RULES_LOCK:
+            before = dump_market_overrides()
+            item = update_market_rules(req.code, req.changes)
+            try:
+                _persist_market_rules()
+            except OSError as ex:
+                load_market_overrides(before)
+                raise HTTPException(500, f"市场规则持久化失败，已回滚内存修改: {ex}")
+            return {"ok": True, "item": item, "items": list_markets()}
     except MarketError as ex:
         raise HTTPException(400, str(ex))
 
@@ -1262,22 +1553,31 @@ def markets_update(req: MarketUpdateRequest):
 @app.post("/api/markets/reset")
 def markets_reset(req: MarketResetRequest):
     """重置市场规则覆盖（code 为空则重置全部）。"""
-    from single_asset.markets import MarketError, reset_market_rules, list_markets
+    from single_asset.markets import (
+        MarketError, dump_market_overrides, list_markets,
+        load_market_overrides, reset_market_rules,
+    )
     try:
-        reset_market_rules(req.code or None)
-        _persist_market_rules()
-        return {"ok": True, "items": list_markets()}
+        with _MARKET_RULES_LOCK:
+            before = dump_market_overrides()
+            reset_market_rules(req.code or None)
+            try:
+                _persist_market_rules()
+            except OSError as ex:
+                load_market_overrides(before)
+                raise HTTPException(500, f"市场规则持久化失败，已回滚内存修改: {ex}")
+            return {"ok": True, "items": list_markets()}
     except MarketError as ex:
         raise HTTPException(400, str(ex))
 
 
 @app.post("/api/markets/validate")
+@_gated
 def markets_validate(req: MarketValidateRequest):
     from single_asset.markets import MarketError, validate_market_frame
-    from single_asset.data import read_frame
     try:
         path = _resolve_data_path(req.data)
-        df = read_frame(path)
+        df = _read_frame_cached(path)
         return {"ok": True, "report": validate_market_frame(df, req.market)}
     except MarketError as ex:
         raise HTTPException(400, str(ex))
@@ -1288,6 +1588,7 @@ def markets_validate(req: MarketValidateRequest):
 
 
 @app.post("/api/execution/calibrate")
+@_gated
 def execution_calibrate(req: ImpactCalibrateRequest):
     import pandas as pd
     from single_asset.execution import calibrate_market_impact
@@ -1303,16 +1604,16 @@ def execution_calibrate(req: ImpactCalibrateRequest):
 
 
 @app.post("/api/execution/simulate")
+@_gated
 def execution_simulate(req: ExecutionSimulateRequest):
     import pandas as pd
     from single_asset.execution import simulate_execution
-    from single_asset.data import read_frame
     try:
         if req.bars:
             bars = pd.DataFrame(req.bars)
         else:
             path = _resolve_data_path(req.data)
-            bars = read_frame(path)
+            bars = _read_frame_cached(path)
             if "instrument" in bars.columns and "symbol" not in bars.columns:
                 bars = bars.rename(columns={"instrument": "symbol"})
             if "symbol" not in bars.columns:
@@ -1336,18 +1637,18 @@ def execution_simulate(req: ExecutionSimulateRequest):
 
 
 @app.post("/api/data/corporate_actions/apply")
+@_gated
 def data_corporate_actions_apply(req: CorporateActionApplyRequest):
     """将公司行为事件（拆股/分红/配股）复权应用到已上传数据并另存。"""
     import pandas as pd
     from single_asset.corporate_actions import (
         CorporateActionError, apply_corporate_actions, corporate_action_summary,
     )
-    from single_asset.data import read_frame
     if not req.actions:
         raise HTTPException(400, "actions 不能为空")
     try:
         path = _resolve_data_path(req.filename)
-        df = read_frame(path)
+        df = _read_frame_cached(path)
         events = pd.DataFrame(req.actions)
         summary = corporate_action_summary(df, events)
         adjusted = apply_corporate_actions(df, events, method=req.method)
@@ -1363,16 +1664,16 @@ def data_corporate_actions_apply(req: CorporateActionApplyRequest):
 
 
 @app.post("/api/data/universe/apply")
+@_gated
 def data_universe_apply(req: UniverseApplyRequest):
     """按历史 point-in-time 股票池过滤面板，并可选应用公司行为复权。"""
     import pandas as pd
     from single_asset.universe import UniverseError, build_point_in_time_panel
-    from single_asset.data import read_frame
     if not req.universe:
         raise HTTPException(400, "universe 不能为空")
     try:
         path = _resolve_data_path(req.filename)
-        df = read_frame(path)
+        df = _read_frame_cached(path)
         universe = pd.DataFrame(req.universe)
         actions = pd.DataFrame(req.actions) if req.actions else None
         governed, report = build_point_in_time_panel(
@@ -1394,59 +1695,95 @@ def _experiment_root() -> Path:
     return OUT_DIR.resolve()
 
 
+_EXPERIMENT_CACHE_LOCK = threading.Lock()
+_EXPERIMENT_CACHE: Dict[str, Any] = {"stamp": None, "root": None, "items": []}
+
+
+def _scan_experiment_manifests(root: Path) -> List[Dict[str, Any]]:
+    """扫描 out/ 下实验清单；按 (文件集合, mtime, size) 指纹做进程内缓存。"""
+    if not root.exists():
+        return []
+    paths = list(root.rglob("experiment.json"))
+    stamp_parts = []
+    for path in paths:
+        try:
+            st = path.stat()
+            stamp_parts.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    stamp = tuple(sorted(stamp_parts))
+    with _EXPERIMENT_CACHE_LOCK:
+        if _EXPERIMENT_CACHE["root"] == str(root) and _EXPERIMENT_CACHE["stamp"] == stamp:
+            return _EXPERIMENT_CACHE["items"]
+    items: List[Dict[str, Any]] = []
+    for path in paths:
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        rel = path.relative_to(root).as_posix()
+        run_dir = path.parent.relative_to(root).as_posix()
+        item = {
+            "path": rel,
+            "run_dir": run_dir,
+            "schema_version": manifest.get("schema_version"),
+            "status": manifest.get("status"),
+            "started_at": manifest.get("started_at"),
+            "finished_at": manifest.get("finished_at"),
+            "parameters": manifest.get("parameters") or {},
+            "environment": manifest.get("environment") or {},
+            "dataset": manifest.get("dataset") or {},
+            "fingerprints": manifest.get("fingerprints") or {},
+            "result": manifest.get("result"),
+            "error": manifest.get("error"),
+        }
+        items.append(_sanitize_manifest(item))
+    with _EXPERIMENT_CACHE_LOCK:
+        _EXPERIMENT_CACHE["root"] = str(root)
+        _EXPERIMENT_CACHE["stamp"] = stamp
+        _EXPERIMENT_CACHE["items"] = items
+    return items
+
+
 def _experiment_items(limit: int = 50, status: str = "", query: str = "") -> Dict[str, Any]:
     root = _experiment_root()
-    items: List[Dict[str, Any]] = []
-    if root.exists():
-        for path in root.rglob("experiment.json"):
-            try:
-                manifest = json.loads(path.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            if not isinstance(manifest, dict):
-                continue
-            rel = path.relative_to(root).as_posix()
-            run_dir = path.parent.relative_to(root).as_posix()
-            item = {
-                "path": rel,
-                "run_dir": run_dir,
-                "schema_version": manifest.get("schema_version"),
-                "status": manifest.get("status"),
-                "started_at": manifest.get("started_at"),
-                "finished_at": manifest.get("finished_at"),
-                "parameters": manifest.get("parameters") or {},
-                "environment": manifest.get("environment") or {},
-                "dataset": manifest.get("dataset") or {},
-                "fingerprints": manifest.get("fingerprints") or {},
-                "result": manifest.get("result"),
-                "error": manifest.get("error"),
-            }
-            if status and item["status"] != status:
+    items = _scan_experiment_manifests(root)
+    if status or query:
+        filtered: List[Dict[str, Any]] = []
+        for item in items:
+            if status and item.get("status") != status:
                 continue
             if query:
                 haystack = " ".join([
-                    rel,
-                    json.dumps(item["parameters"], ensure_ascii=False),
-                    str(item["status"] or ""),
+                    str(item.get("path") or ""),
+                    json.dumps(item.get("parameters") or {}, ensure_ascii=False),
+                    str(item.get("status") or ""),
                 ]).lower()
                 if query.lower() not in haystack:
                     continue
-            items.append(item)
+            filtered.append(item)
+        items = filtered
     counts: Dict[str, int] = {}
     for it in items:
         key = str(it.get("status"))
         counts[key] = counts.get(key, 0) + 1
-    items.sort(key=lambda x: str(x.get("started_at") or ""), reverse=True)
+    ordered = sorted(items, key=lambda x: str(x.get("started_at") or ""), reverse=True)
     return {
         "ok": True,
-        "total": len(items),
+        "total": len(ordered),
         "counts": counts,
-        "items": items[: max(1, int(limit))],
+        "items": ordered[: max(1, int(limit))],
     }
 
 
 @app.get("/api/experiments")
-def experiments_list(limit: int = 50, status: str = "", query: str = ""):
+def experiments_list(
+    limit: int = Query(default=50, ge=1, le=500),
+    status: str = "",
+    query: str = "",
+):
     try:
         return _experiment_items(limit=limit, status=status, query=query)
     except Exception as ex:
@@ -1469,11 +1806,15 @@ def experiment_detail(path: str):
         manifest = json.loads(target.read_text(encoding="utf-8"))
     except Exception as ex:
         raise HTTPException(400, f"实验记录解析失败: {ex}")
-    return {"ok": True, "path": target.relative_to(root).as_posix(), "manifest": manifest}
+    return {"ok": True, "path": target.relative_to(root).as_posix(),
+            "manifest": _sanitize_manifest(manifest)}
 
 
 @app.get("/api/knowledge/list")
-def knowledge_list(category: str = "", tag: str = "", query: str = "", limit: int = 200):
+def knowledge_list(
+    category: str = "", tag: str = "", query: str = "",
+    limit: int = Query(default=200, ge=1, le=1000),
+):
     try:
         kb = _knowledge_base()
         items = kb.search(query, limit=limit) if query else kb.list(
@@ -1566,10 +1907,18 @@ def knowledge_export():
 
 
 # ---- 异步任务队列 ----
+# 队列任务在计算繁忙时最多等待 30s 再失败，避免与在线请求争抢时瞬间失败
+_QUEUE_COMPUTE_WAIT_SECONDS = 30.0
+
+
 def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
     if cancel_event.is_set():
         return {"cancelled": True}
-    result = backtest_run(BacktestRequest(**payload))
+    _COMPUTE_WAIT.seconds = _QUEUE_COMPUTE_WAIT_SECONDS
+    try:
+        result = backtest_run(BacktestRequest(**payload))
+    finally:
+        _COMPUTE_WAIT.seconds = 0.0
     if isinstance(result, dict) and result.get("ok") is False:
         raise RuntimeError(result.get("error") or "回测任务失败")
     return result
@@ -1578,14 +1927,19 @@ def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
 def _queue_robustness_handler(payload: Dict[str, Any], cancel_event=None):
     from single_asset.robustness import analyze_strategy_returns
     cancel_check = cancel_event.is_set if cancel_event is not None else None
-    return {"ok": True, "result": analyze_strategy_returns(
-        payload.get("returns", []),
-        n_trials=payload.get("n_trials"),
-        annualization=int(payload.get("annualization", 252)),
-        n_splits=int(payload.get("n_splits", 8)),
-        max_combinations=int(payload.get("max_combinations", 2000)),
-        cancel_check=cancel_check,
-    )}
+    _COMPUTE_WAIT.seconds = _QUEUE_COMPUTE_WAIT_SECONDS
+    try:
+        with _compute_slot():
+            return {"ok": True, "result": analyze_strategy_returns(
+                payload.get("returns", []),
+                n_trials=payload.get("n_trials"),
+                annualization=int(payload.get("annualization", 252)),
+                n_splits=int(payload.get("n_splits", 8)),
+                max_combinations=int(payload.get("max_combinations", 2000)),
+                cancel_check=cancel_check,
+            )}
+    finally:
+        _COMPUTE_WAIT.seconds = 0.0
 
 
 def _queue_export_handler(payload: Dict[str, Any]):

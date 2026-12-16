@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, Dict, Iterable, List, Optional
 
 import numpy as np
@@ -92,6 +93,8 @@ MARKET_RULE_FIELDS: List[Dict[str, Any]] = [
 
 _FIELD_BY_KEY: Dict[str, Dict[str, Any]] = {f["key"]: f for f in MARKET_RULE_FIELDS}
 _OVERRIDES: Dict[str, Dict[str, Any]] = {}
+# 规则覆盖表被多请求并发读写：统一用可重入锁保护，避免 update 与持久化快照读到中间态
+_OVERRIDES_LOCK = threading.RLock()
 
 
 def _normalize_code(code: str) -> str:
@@ -159,19 +162,21 @@ def _coerce_field(spec: Dict[str, Any], value: Any, key: str) -> Any:
 
 def list_markets() -> List[Dict[str, Any]]:
     """返回全部支持市场的规则快照（含前端维护的覆盖值）。"""
-    out = []
-    for code, spec in MARKETS.items():
-        merged = dict(spec)
-        merged.update(_OVERRIDES.get(code, {}))
-        out.append(merged)
-    return out
+    with _OVERRIDES_LOCK:
+        out = []
+        for code, spec in MARKETS.items():
+            merged = dict(spec)
+            merged.update(_OVERRIDES.get(code, {}))
+            out.append(merged)
+        return out
 
 
 def get_market(code: str) -> Dict[str, Any]:
     key = _normalize_code(code)
-    spec = dict(MARKETS[key])
-    spec.update(_OVERRIDES.get(key, {}))
-    return spec
+    with _OVERRIDES_LOCK:
+        spec = dict(MARKETS[key])
+        spec.update(_OVERRIDES.get(key, {}))
+        return spec
 
 
 def update_market_rules(code: str, changes: Dict[str, Any]) -> Dict[str, Any]:
@@ -182,30 +187,34 @@ def update_market_rules(code: str, changes: Dict[str, Any]) -> Dict[str, Any]:
     unknown = sorted(set(changes) - set(_FIELD_BY_KEY))
     if unknown:
         raise MarketError(f"未知的市场规则字段: {', '.join(unknown)}")
-    merged = dict(_OVERRIDES.get(key, {}))
-    for field_key, value in changes.items():
-        merged[field_key] = _coerce_field(_FIELD_BY_KEY[field_key], value, field_key)
-    _OVERRIDES[key] = merged
+    with _OVERRIDES_LOCK:
+        merged = dict(_OVERRIDES.get(key, {}))
+        for field_key, value in changes.items():
+            merged[field_key] = _coerce_field(_FIELD_BY_KEY[field_key], value, field_key)
+        _OVERRIDES[key] = merged
     return get_market(key)
 
 
 def reset_market_rules(code: Optional[str] = None) -> None:
     """重置全部或指定市场的规则覆盖。"""
-    if code is None or str(code).strip() == "":
-        _OVERRIDES.clear()
-        return
-    key = _normalize_code(code)
-    _OVERRIDES.pop(key, None)
+    with _OVERRIDES_LOCK:
+        if code is None or str(code).strip() == "":
+            _OVERRIDES.clear()
+            return
+        key = _normalize_code(code)
+        _OVERRIDES.pop(key, None)
 
 
 def dump_market_overrides() -> Dict[str, Dict[str, Any]]:
-    return {code: dict(changes) for code, changes in _OVERRIDES.items()}
+    with _OVERRIDES_LOCK:
+        return {code: dict(changes) for code, changes in _OVERRIDES.items()}
 
 
 def load_market_overrides(overrides: Dict[str, Any]) -> None:
     """从持久化文件恢复覆盖值（逐字段校验，非法文件整体拒绝）。"""
     if not overrides:
-        _OVERRIDES.clear()
+        with _OVERRIDES_LOCK:
+            _OVERRIDES.clear()
         return
     if not isinstance(overrides, dict):
         raise MarketError("market_rules 文件格式非法：应为 {code: {field: value}}")
@@ -219,8 +228,9 @@ def load_market_overrides(overrides: Dict[str, Any]) -> None:
             for field_key, value in changes.items()
             if field_key in _FIELD_BY_KEY
         }
-    _OVERRIDES.clear()
-    _OVERRIDES.update(clean)
+    with _OVERRIDES_LOCK:
+        _OVERRIDES.clear()
+        _OVERRIDES.update(clean)
 
 
 def trading_calendar(dates: Iterable[Any], market: str) -> pd.DatetimeIndex:

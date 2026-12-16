@@ -46,6 +46,20 @@ def _stable_hash(value: Any) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _display_path(path: Path | None) -> str | None:
+    """清单里只记录可追溯的逻辑/相对路径，不写服务器绝对路径。"""
+    if path is None:
+        return None
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        return path.name
+    try:
+        return resolved.relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return resolved.name
+
+
 def _dependency_lock_hash(cwd: Path) -> str | None:
     for name in ("uv.lock", "poetry.lock", "pnpm-lock.yaml", "requirements.txt"):
         digest = _file_sha256(cwd / name)
@@ -115,7 +129,7 @@ class ExperimentRegistry:
                 "dependency_lock_sha256": _dependency_lock_hash(Path.cwd()),
             },
             "dataset": {
-                "path": str(data.resolve()) if data else None,
+                "path": _display_path(data) if data else None,
                 "sha256": _file_sha256(data) if data else None,
                 "date_start": data_dates[0] if data_dates else None,
                 "date_end": data_dates[1] if data_dates else None,

@@ -100,6 +100,37 @@ def _resolve_save_dir(raw: Any) -> str:
     return text
 
 
+def _display_command(cmd: List[str]) -> str:
+    """生成对外展示的命令字符串：仓库内绝对路径收敛为相对路径，避免泄漏目录结构。"""
+    repo = str(REPO_ROOT.resolve())
+    parts: List[str] = []
+    for item in cmd:
+        text = str(item)
+        if os.path.isabs(text):
+            try:
+                resolved = str(Path(text).resolve())
+            except OSError:
+                resolved = text
+            if resolved == repo or resolved.startswith(repo + os.sep):
+                try:
+                    text = Path(resolved).relative_to(repo).as_posix()
+                except ValueError:
+                    pass
+            else:
+                text = Path(resolved).name
+        parts.append(text)
+    return " ".join(parts)
+
+
+def scrub_command_text(command: Any) -> Any:
+    """清理历史任务/响应里命令字符串中的仓库绝对路径前缀。"""
+    if not isinstance(command, str) or not command:
+        return command
+    repo = str(REPO_ROOT.resolve())
+    text = command.replace(repo + os.sep, "").replace(repo + "/", "")
+    return text
+
+
 def _task_log_limit_bytes() -> int:
     """单个训练日志的最大磁盘占用；默认 10 MiB，最小允许 1 KiB。"""
     return max(1024, _task_setting("ALPHAGEN_TASK_LOG_MAX_BYTES", "TASK_LOG_MAX_BYTES", 10 * 1024 * 1024))

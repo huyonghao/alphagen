@@ -68,11 +68,34 @@ class PersistentTaskQueue:
     def _job_path(self, job_id: str) -> Path:
         return self.store_dir / f"{job_id}.json"
 
+    MAX_PERSISTED_RESULT_BYTES = 256 * 1024
+
     def _persist(self, job: Dict[str, Any]) -> None:
         path = self._job_path(job["id"])
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(job, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
-        os.replace(tmp, path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        payload = job
+        result = job.get("result")
+        if result is not None:
+            try:
+                size = len(json.dumps(result, ensure_ascii=False, default=str).encode("utf-8"))
+            except (TypeError, ValueError):
+                size = 0
+            if size > self.MAX_PERSISTED_RESULT_BYTES:
+                # 大结果（权益曲线/trace 等）只在内存保留完整值，落盘只存摘要控制体积
+                payload = dict(job)
+                payload["result"] = {
+                    "_truncated": True,
+                    "content_bytes": size,
+                    "note": "结果体积超过持久化上限，仅内存中保留完整结果",
+                }
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            os.replace(tmp, path)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _restore(self) -> None:
         for path in sorted(self.store_dir.glob("*.json")):

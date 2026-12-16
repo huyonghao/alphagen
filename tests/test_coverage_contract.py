@@ -22,7 +22,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 API_TS = REPO_ROOT / "web" / "frontend" / "src" / "lib" / "api.ts"
 MINING_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Mining.tsx"
 RESEARCH_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Research.tsx"
+RESEARCH_DIR = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "research"
 PARAMS_TSX = REPO_ROOT / "web" / "frontend" / "src" / "components" / "ParamControls.tsx"
+
+
+def _research_source() -> str:
+    """研究页已按标签页拆分：合并壳文件与 research/*.tsx 子组件的源码做契约检查。"""
+    parts = [RESEARCH_TSX.read_text(encoding="utf-8")]
+    parts.extend(p.read_text(encoding="utf-8") for p in sorted(RESEARCH_DIR.glob("*.tsx")))
+    return "\n".join(parts)
 
 
 def _api_paths() -> list[str]:
@@ -90,9 +98,8 @@ def test_all_param_types_renderable_by_frontend():
     )
     # 兜底 else 分支确实存在（str/sensitive 走这里）
     assert "param.sensitive" in tsx, "缺少 str/sensitive 参数的兜底渲染分支"
-    for page in (MINING_TSX, RESEARCH_TSX):
-        content = page.read_text(encoding="utf-8")
-        assert "@/components/ParamControls" in content, f"{page.name} 未复用共享参数控件"
+    assert "@/components/ParamControls" in MINING_TSX.read_text(encoding="utf-8"), "Mining.tsx 未复用共享参数控件"
+    assert "@/components/ParamControls" in _research_source(), "研究页子组件未复用共享参数控件"
 
 
 def test_every_method_param_consumed_by_command():
@@ -158,7 +165,7 @@ def test_all_methods_declare_dual_mode():
 
 def test_research_page_renders_all_backend_param_groups():
     """研究页必须由 catalog 动态渲染扩展能力的全部参数组，不得遗漏参数表面板。"""
-    tsx = RESEARCH_TSX.read_text(encoding="utf-8")
+    tsx = _research_source()
     for group in (
         "execution_params", "order_params", "calibration_params", "robustness_params",
         "governance_params", "knowledge_params", "queue_params", "market_validate_params",
@@ -212,7 +219,7 @@ def test_market_rule_fields_cover_market_spec_and_are_rendered():
     spec_keys = set(CATALOG["markets"][0]) - {"code"}
     field_keys = {f["key"] for f in CATALOG["market_rule_fields"]}
     assert spec_keys == field_keys, f"市场规则字段未完整暴露: {spec_keys ^ field_keys}"
-    tsx = RESEARCH_TSX.read_text(encoding="utf-8")
+    tsx = _research_source()
     assert "market_rule_fields" in tsx, "研究页未由 catalog.market_rule_fields 动态渲染市场规则"
     assert "marketsUpdate" in tsx and "marketsReset" in tsx, "研究页缺少市场规则维护接口调用"
     assert "catalog?.experiment_params" in tsx, "研究页未消费 catalog.experiment_params"

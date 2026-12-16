@@ -114,13 +114,17 @@ describe("Research 页面", () => {
     setupMocks()
   })
 
-  it("渲染稳健性页并调用初始接口", async () => {
+  it("渲染稳健性页并按标签懒加载数据", async () => {
     render(<MemoryRouter><Research /></MemoryRouter>)
     expect(screen.getByText("PBO / Deflated Sharpe Ratio")).toBeInTheDocument()
-    await waitFor(() => expect(api.markets).toHaveBeenCalled())
-    expect(api.knowledgeList).toHaveBeenCalled()
-    expect(api.queueStatus).toHaveBeenCalled()
     await waitFor(() => expect(api.catalog).toHaveBeenCalled())
+    // 仅激活的标签页才会触发其数据加载，避免首屏并发请求所有面板
+    expect(api.markets).not.toHaveBeenCalled()
+    expect(api.knowledgeList).not.toHaveBeenCalled()
+    expect(api.queueStatus).not.toHaveBeenCalled()
+    fireEvent.mouseDown(screen.getByText("因子知识库"))
+    fireEvent.click(screen.getByText("因子知识库"))
+    await waitFor(() => expect(api.knowledgeList).toHaveBeenCalled())
   })
 
   it("填入示例收益并运行稳健性检验展示结果", async () => {

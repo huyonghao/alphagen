@@ -40,7 +40,7 @@ web\start.bat              # Windows
 
 产物默认写入 `./out/single_asset/`。看板共 9 页：总览、数据、表达式实验室、因子挖掘、因子池、回测、方法对比、设置、研究与稳健性（`/research`）。
 
-前端交互：`⌘K / Ctrl+K` 命令面板可搜索页面/算子/字段/示例并直接带入表达式页；右上角铃铛查看训练任务动态；表单草稿（挖掘参数、表达式、回测配置、知识库标签页）自动保存；危险操作二次确认，操作结果以 Toast 反馈；`⌘/Ctrl+Enter` 快速运行评估与回测、`⌘/Ctrl+S` 保存全局配置；JSON 输出支持一键复制；页面级错误边界与加载/重试状态避免白屏。
+前端交互：`⌘K / Ctrl+K` 命令面板可搜索页面/算子/字段/示例并直接带入表达式页；右上角铃铛查看训练任务动态；表单草稿（挖掘参数、表达式、回测配置、知识库标签页）自动保存；危险操作二次确认，操作结果以 Toast 反馈；`⌘/Ctrl+Enter` 快速运行评估与回测、`⌘/Ctrl+S` 保存全局配置；JSON 输出支持一键复制；页面级错误边界与加载/重试状态避免白屏；研究页按标签懒加载；API 请求统一 30 秒超时（重计算 60 秒、上传 120 秒）并对非 JSON 响应给出可读错误。
 
 ## 数据格式
 
@@ -79,7 +79,7 @@ web\start.bat              # Windows
 | 多市场规则 | `single_asset/markets.py` | CN/HK/US 费率、时段、结算、涨跌停、节假日；前端可编辑并落盘 |
 | 因子知识库 | `single_asset/knowledge_base.py` | JSON 落盘；检索/去重/更新/删除/池导入/Markdown 导出 |
 | 异步队列 | `web/api/task_queue.py` | 优先级 + 有界 worker + 取消 + 持久化 + 重启中断标记 |
-| 实验追踪 | `single_asset/experiment_registry.py` | 各方法产出 `experiment.json`；参数/数据指纹；密钥字段自动脱敏 |
+| 实验追踪 | `single_asset/experiment_registry.py` | 各方法产出 `experiment.json`；参数/数据指纹；密钥字段脱敏、路径只记录逻辑名 |
 | 回测成本模型 | `web/api/main.py` | `flat` 固定费率 / `market` 按市场规则逐日计费，返回 `cost_detail`；信号因果标准化 + 可配置滞后 |
 
 ## Web API 摘要
@@ -93,13 +93,23 @@ web\start.bat              # Windows
 
 同花顺 fuyao API Key 仅由前端随请求头/请求体传入，不进入 URL、日志、磁盘或回显。
 
+## 公网部署
+
+1. **必须注入访问密钥**：设置 `ALPHAGEN_API_KEY` 后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；用户在设置页填写同一密钥（仅存 `sessionStorage`）。未设置时 API 无鉴权，仅适合本机开发。
+2. **反向代理与 CORS**：`ALPHAGEN_CORS_ORIGINS` 显式列出前端来源（逗号分隔，默认仅本机 5173）。
+3. **限流与配额**：按需设置 `ALPHAGEN_RATE_LIMIT_PER_MIN`（每来源每分钟写操作上限）与 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（上传/生成数据目录总配额）。
+4. **计算与调试**：`ALPHAGEN_MAX_COMPUTE_CONCURRENCY` 覆盖运行时配置的重计算并发；错误 traceback 默认只写服务端日志，设置 `ALPHAGEN_DEBUG=1` 才随响应返回。
+5. **持久化目录**：运行时配置、市场规则、知识库、队列与任务产物均位于 `out/` 或受控数据目录，备份该目录即可保留状态。
+
 ## 配置与设计约定
 
 - **参数唯一真相源**：`web/api/catalog.py` 描述全部参数、算子、特征与预设，前端据此动态渲染表单（`components/ParamControls.tsx`），页面不硬编码默认值。
 - **全量暴露（最高优先级）**：后端所有参数、变量与输出都必须在前端可展示、可调、可维护；关键结果附完整 JSON 兜底。由 `tests/test_coverage_contract.py` 守护。
 - **运行时配置**：`web/api/config_store.py` 统一维护表达式常量、重计算并发与训练任务资源策略（重计算并发、队列保留、训练并发/超时/日志上限/任务保留），保存到 `out/runtime_config.json`（原子写、部分更新与既有值合并），`/api/config` 保存前做类型/范围/算子名单校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖。
 - **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。
-- **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验，接口不返回服务器绝对路径；表达式评价与回测受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，饱和时返回 429。
+- **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验；接口、任务命令与实验清单均把服务器绝对路径收敛为逻辑/相对路径。表达式评价、回测、稳健性、撮合模拟、数据校验/预览/治理/生成等重计算接口统一受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，HTTP 请求饱和时返回 429，队列任务可等待最多 30 秒名额；只读数据按 mtime 做 LRU 缓存。
+- **输入与资源边界**：Web 表达式默认 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`），`OPERATORS` 配置同时作为 Web 表达式解析/评价的算子白名单；上传单文件 50MB 且受目录总配额 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（默认 1024MB）限制，文件写入使用唯一临时名后原子替换；写操作可按来源限流（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭）。
+- **并发存储**：知识库使用进程内单例 + 唯一临时文件原子写；市场规则覆盖表加锁并在写盘失败时回滚内存；队列大结果落盘只保留摘要（内存保留完整值）；实验清单按文件指纹缓存扫描结果；列表接口均有 limit 上限且训练任务摘要不含 `result`。
 - **回测口径**：单标的为信号 → **因果**标准化（expanding/rolling 仅用历史统计量）→ 可选信号滞后（默认 1 日）→ tanh 仓位 → 双边成本 → 净值的简化回测；`signal_meta` 随响应返回口径声明；横截面为等权组合。`trade_metrics` 由 `single_asset/trade_metrics.py` 统一计算，无真实值时显示「—」不编造。
 
 ## 目录结构
@@ -118,8 +128,10 @@ web/api/             FastAPI 后端
   fuyao.py / runlog.py
 web/frontend/        React + Vite + TS + Tailwind 看板
   src/components/ParamControls.tsx   catalog 驱动的参数控件与 JSON 输出组件
-  src/pages/         9 个页面
+  src/pages/         9 个页面（Research.tsx 壳 + pages/research/ 6 个标签子组件）
+  src/lib/api.ts     统一 API 客户端（会话级 API Key、超时与错误解析）
 tests/               后端 pytest（含前后端覆盖契约测试）
+.github/workflows/   CI（后端 pytest + 前端 vitest/typecheck/build）
 ```
 
 ## 依赖
@@ -129,12 +141,13 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 ## 测试
 
 ```bash
-PYTHONPATH=. python -m pytest tests/ -q      # 后端 411 项
-cd web/frontend && pnpm test                 # 前端 93 项（vitest）
-cd web/frontend && pnpm run build            # 类型检查 + 构建
+PYTHONPATH=. python -m pytest tests/ -q      # 后端 425 项
+cd web/frontend && pnpm test                 # 前端 96 项（vitest，19 个测试文件）
+cd web/frontend && pnpm run typecheck        # 仅类型检查（tsc -b）
+cd web/frontend && pnpm run build            # 类型检查 + 生产构建
 ```
 
-覆盖数据校验边界、四算法官方库链路、IC/ICIR、性能等价性、日志、fuyao、稳健性、数据治理、市场与撮合、知识库、异步队列、实验注册表及前后端覆盖契约；`pytest.ini` 已隔离环境中损坏的第三方插件。
+覆盖数据校验边界、四算法官方库链路、IC/ICIR、性能等价性、日志、fuyao、稳健性、数据治理、市场与撮合、知识库、异步队列、实验注册表、并发存储与限流/配额边界、路径与密钥脱敏、表达式白名单及前后端覆盖契约；`pytest.ini` 已隔离环境中损坏的第三方插件。
 
 ## 维护约定
 

@@ -26,7 +26,7 @@ _STORE_LOCK = threading.RLock()
 SCHEMA: Dict[str, Dict[str, Any]] = {
     "MAX_EXPR_LENGTH": {
         "type": "int", "default": 15, "min": 5, "max": 40, "step": 1,
-        "env": "AG_MAX_EXPR_LENGTH", "desc": "表达式最大长度（动作序列上限）。重启训练生效。",
+        "env": "AG_MAX_EXPR_LENGTH", "desc": "表达式最大长度（RL 动作序列上限）。修改后重启训练生效；Web 表达式另有 2000 字符安全上限。",
     },
     "MAX_EPISODE_LENGTH": {
         "type": "int", "default": 256, "min": 64, "max": 512, "step": 32,
@@ -56,7 +56,7 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
                     "Cov", "Corr", "Beta",
                     "Slope", "Rsquare", "Resi", "Quantile20", "Quantile80",
                     "TSRank", "IdxMax", "IdxMin"],
-        "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集44个默认全开（含 Alpha158 缺口算子）。",
+        "env": "AG_OPERATORS", "desc": "启用算子集合：既是 Web 表达式解析/评价的算子白名单，也影响训练动作空间（训练重启生效）。全集44个默认全开。",
     },
     # ---- 重计算接口并发闸门（表达式评价 / 回测）----
     "COMPUTE_MAX_CONCURRENT": {

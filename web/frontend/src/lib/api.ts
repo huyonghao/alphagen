@@ -18,11 +18,41 @@ function authHeaders(): Record<string, string> {
   return key ? { "X-API-Key": key } : {}
 }
 
-async function req<T = any>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
+export const DEFAULT_TIMEOUT_MS = 30000
+
+function timeoutSignal(timeoutMs: number): AbortSignal | undefined {
+  if (timeoutMs <= 0) return undefined
+  const anyAbort = AbortSignal as any
+  if (typeof anyAbort?.timeout === "function") return anyAbort.timeout(timeoutMs)
+  return undefined
+}
+
+function isTimeoutError(e: any): boolean {
+  return e?.name === "AbortError" || e?.name === "TimeoutError" || e?.code === 23
+}
+
+/** 统一带超时的 fetch：避免后端卡住时前端永久 loading、轮询无法恢复。 */
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+  if (options.signal) return fetch(url, options)
+  const signal = timeoutSignal(timeoutMs)
+  try {
+    return await fetch(url, signal ? { ...options, signal } : options)
+  } catch (e: any) {
+    if (isTimeoutError(e)) {
+      const err: any = new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒），请稍后重试`)
+      err.status = 0
+      err.timeout = true
+      throw err
+    }
+    throw e
+  }
+}
+
+async function req<T = any>(path: string, options?: RequestInit, timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<T> {
+  const res = await fetchWithTimeout(`${BASE}${path}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...authHeaders(), ...(options?.headers || {}) },
-  })
+  }, timeoutMs)
   if (!res.ok) {
     let msg = res.statusText
     let report: any = null
@@ -44,7 +74,14 @@ async function req<T = any>(path: string, options?: RequestInit): Promise<T> {
     err.status = res.status
     throw err
   }
-  return res.json()
+  try {
+    return (await res.json()) as T
+  } catch {
+    // 反向代理错误页/服务异常时返回 HTML 等非 JSON 内容：给出可读错误而不是 SyntaxError
+    const err: any = new Error(`响应解析失败（HTTP ${res.status}）：服务返回了非 JSON 内容`)
+    err.status = res.status
+    throw err
+  }
 }
 
 export const api = {
@@ -55,7 +92,7 @@ export const api = {
   parse: (expression: string) =>
     req("/api/expression/parse", { method: "POST", body: JSON.stringify({ expression }) }),
   evaluate: (payload: { expression: string; data?: string; target_horizon?: number; train_end?: string; ic_period?: number; max_backtrack_days?: number }) =>
-    req("/api/expression/evaluate", { method: "POST", body: JSON.stringify(payload) }),
+    req("/api/expression/evaluate", { method: "POST", body: JSON.stringify(payload) }, 60000),
 
   getConfig: () => req("/api/config"),
   setConfig: (config: Record<string, any>) =>
@@ -77,7 +114,11 @@ export const api = {
   uploadData: async (file: File) => {
     const fd = new FormData()
     fd.append("file", file)
-    const res = await fetch(`${BASE}/api/data/upload`, { method: "POST", body: fd, headers: authHeaders() })
+    const res = await fetchWithTimeout(
+      `${BASE}/api/data/upload`,
+      { method: "POST", body: fd, headers: authHeaders() },
+      120000,
+    )
     if (!res.ok) {
       let msg = "上传失败", report: any = null
       try {
@@ -102,7 +143,11 @@ export const api = {
   trainStop: (id: string) => req(`/api/train/stop/${id}`, { method: "POST" }),
   // 完整日志下载：返回 text/plain，用 blob 触发浏览器保存（不复用 req 的 JSON 解析）
   trainLog: async (id: string): Promise<string> => {
-    const res = await fetch(`${BASE}/api/train/log/${encodeURIComponent(id)}`, { headers: authHeaders() })
+    const res = await fetchWithTimeout(
+      `${BASE}/api/train/log/${encodeURIComponent(id)}`,
+      { headers: authHeaders() },
+      DEFAULT_TIMEOUT_MS,
+    )
     if (!res.ok) throw new Error(`日志下载失败: HTTP ${res.status}`)
     return res.text()
   },
@@ -111,13 +156,13 @@ export const api = {
   poolDetail: (path: string) => req(`/api/pool/detail?path=${encodeURIComponent(path)}`),
 
   backtest: (payload: { expression: string; data?: string; params: Record<string, any> }) =>
-    req("/api/backtest/run", { method: "POST", body: JSON.stringify(payload) }),
+    req("/api/backtest/run", { method: "POST", body: JSON.stringify(payload) }, 60000),
 
   compare: () => req("/api/methods/compare"),
 
   // 稳健性检验（PBO / Deflated Sharpe Ratio）
   robustnessAnalyze: (payload: { returns: any; n_trials?: number; n_splits?: number; annualization?: number; max_combinations?: number }) =>
-    req("/api/robustness/analyze", { method: "POST", body: JSON.stringify(payload) }),
+    req("/api/robustness/analyze", { method: "POST", body: JSON.stringify(payload) }, 60000),
 
   // 多市场规则与校验
   markets: () => req("/api/markets"),

@@ -913,3 +913,13 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **配置与队列**：`config_store` 移至 `out/runtime_config.json`，`save_config` 与已保存值合并并原子替换，`validate_config` 增加列表非空、有限值与算子名单校验；`PersistentTaskQueue` 增加终态保留上限（默认 200，由 `QUEUE_MAX_HISTORY` 运行时配置维护，环境变量 `ALPHAGEN_QUEUE_MAX_HISTORY` 可覆盖）与磁盘清理，取消状态优先于错误状态，`analyze_strategy_returns` 支持 `cancel_check` 协作取消；`_queue_robustness_handler` 接入取消事件。
 - **前端细节**：挖掘页任务轮询与侧栏任务刷新增加 in-flight 防重入；错误详情不再标注「含 trace」；系统状态「仓库根目录」改为「项目目录」。
 - **测试**：新增 `tests/test_security_hardening.py` 11 项（路径白名单、绝对路径脱敏、密钥脱敏、训练目录限制、配置合并/原子写/非法算子、429 闸门、因果滞后与未来不变性、NW t 统计量、队列保留、协作取消），后端 411 项；前端新增 API Key 请求头/401 提示、设置页密钥卡片、表达式 NW t 统计量断言，前端 93 项（19 个测试文件）。
+
+### 18.11 审查建议全量落地：并发存储、资源边界、前端拆分与工程化
+
+- **并发正确性**：`single_asset/knowledge_base.py` 写入改为唯一临时名 + 原子替换，`web/api/main.py` 的 `_knowledge_base()` 按路径缓存单例，使实例内 `RLock` 跨请求生效；`single_asset/markets.py` 覆盖表读写统一加 `RLock`，`_persist_market_rules` 使用唯一临时名，市场更新/重置在写盘失败时回滚内存；上传临时文件改为 `__uploading__<uuid>__<name>` 并在 `finally` 清理，并发同名上传不再互相截断。
+- **路径收敛**：训练命令对外展示经 `_display_command` 收敛为仓库内相对路径，历史任务/任务快照经 `scrub_command_text` 与 `_scrub_paths_in_result` 清洗 `path` 字段；`experiment.json` 的 `dataset.path` 只记录逻辑/相对路径，实验列表与详情对外展示前统一清洗；任务列表摘要剔除 `result`。
+- **健壮性与资源边界**：`data_upload` 的解析/校验经 `run_in_threadpool` 执行，不再阻塞事件循环；上传限制单文件大小 + 目录总配额（`ALPHAGEN_MAX_UPLOAD_STORAGE_MB`），`data_generate` 改用 `np.random.default_rng` 并做配额预估；表达式增加 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`）与运行时 `OPERATORS` 白名单校验（parse/evaluate/backtest 均生效）；`_compute_slot` 改为 `Condition` 支持队列任务等待名额（30s），`_gated` 装饰器覆盖数据校验/预览/生成、市场校验、撮合模拟/标定、公司行为、股票池与稳健性接口；新增只读 DataFrame LRU 缓存；实验清单按文件指纹缓存扫描结果；`/api/experiments` 与 `/api/knowledge/list` 增加 limit 上限；队列落盘超过 256KB 的结果只保存摘要。
+- **公网部署约束**：新增写操作按来源限流中间件（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭，超限 429）；README 新增「公网部署」章节（API Key、CORS、限流/配额、并发覆盖、调试开关与持久化目录）。
+- **前端**：`api.ts` 统一 `fetchWithTimeout`（默认 30s，重计算 60s，上传 120s）与 `TimeoutError/AbortError` 可读提示，成功响应非 JSON 时给出明确错误；`Research.tsx` 从 914 行拆为 136 行壳 + `pages/research/`（`shared.ts`、`RobustnessTab`、`ExecTab`、`KnowledgeTab`、`GovTab`、`QueueTab`、`ExpTab`），标签页按需挂载并懒加载各自数据；`package.json` 新增 `typecheck` 脚本。
+- **工程化与测试**：新增 `.github/workflows/ci.yml`（后端 pytest、前端 test/typecheck/build）；新增 `tests/test_concurrency_and_limits.py` 14 项（知识库并发写、市场规则并发与回滚、同名并发上传、命令/任务/实验路径清洗、表达式长度与算子白名单、闸门覆盖与队列等待、大结果摘要、列表上限、存储配额、写限流、独立 RNG），契约测试同步指向拆分后的研究页子组件；前端 API 新增 3 项超时/解析容错测试，研究页初始加载测试改为断言按标签懒加载。后端 425 项、前端 96 项（19 个测试文件）。
+

@@ -306,3 +306,47 @@ describe('API Key 会话鉴权', () => {
     }
   })
 })
+
+describe('api 请求超时与响应解析容错', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    setApiKey('')
+  })
+
+  it('请求超时给出明确错误并标记 timeout', async () => {
+    const timeoutErr: any = new Error('The operation was aborted due to timeout')
+    timeoutErr.name = 'TimeoutError'
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(timeoutErr))
+    try {
+      await api.health()
+      throw new Error('应当 reject')
+    } catch (e: any) {
+      expect(e.timeout).toBe(true)
+      expect(e.status).toBe(0)
+      expect(e.message).toContain('请求超时')
+    }
+  })
+
+  it('成功状态但返回非 JSON 时给出可读错误', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true, status: 200, statusText: 'OK',
+      json: async () => { throw new SyntaxError('Unexpected token <') },
+    } as unknown as Response))
+    await expect(api.health()).rejects.toMatchObject({ status: 200 })
+    try {
+      await api.health()
+    } catch (e: any) {
+      expect(e.message).toContain('非 JSON')
+    }
+  })
+
+  it('所有 JSON 请求都附带超时信号', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ ok: true }))
+    vi.stubGlobal('fetch', fetchSpy)
+    await api.health()
+    const [, init] = fetchSpy.mock.calls[0]
+    if ((AbortSignal as any).timeout) {
+      expect(init.signal).toBeDefined()
+    }
+  })
+})
