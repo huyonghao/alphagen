@@ -931,3 +931,10 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **请求与响应防护**：新增 `_BodySizeLimitMiddleware` 按实际读取字节限制 JSON 请求体（`ALPHAGEN_MAX_BODY_BYTES`，默认 16MB，超限 413，chunked 同样生效）；统一响应头 `X-Content-Type-Options/X-Frame-Options/Referrer-Policy`；API `no-store`、`index.html` `no-cache`、`/assets` 哈希资源 `immutable` 长缓存。
 - **队列健壮性**：队列任务失败默认只返回脱敏后的异常摘要（完整堆栈写服务端日志，`ALPHAGEN_DEBUG=1` 才附带且清洗绝对路径）；`/api/queue/status` 的 `limit` 限制 1–500；`_queue_robustness_handler` 复用 `RobustnessRequest` 校验；知识库更新参数类型错误返回 400。
 - **测试**：新增 `tests/test_production_hardening.py` 10 项（临时文件隔离、非法上传名、原子写入/失败保留旧文件、预览与 limit 边界、配额覆盖、请求体 413、安全与缓存头、队列错误脱敏与调试开关、队列参数校验），后端 435 项全通过。
+
+
+### 18.13 前端错误呈现与设置校验：422 字段提示与数字边界拦截
+
+- **统一错误解析**：`web/frontend/src/lib/api.ts` 抽出 `parseErrorPayload`，`req` 与 `uploadData` 共用：支持字符串 detail、校验失败对象（保留 `report` 透传）与 FastAPI 422 校验错误数组，输出 `字段: 提示` 拼接文案，不再回退成 `Unprocessable Entity` 或 `[object Object]`。
+- **设置页数字校验**：数字输入清空时保留空字符串而非 NaN；保存前校验非空、有限值、int 整数、schema `min/max` 范围以及列表项的纯数字格式，非法时 Toast 提示并阻止提交，避免向后端发送 `null` 才由 422 兜底。
+- **测试**：新增前端 3 项（API 422 校验数组可读标题、设置页空数字与超范围拦截），前端 99 项全通过；后端 435 项不变。

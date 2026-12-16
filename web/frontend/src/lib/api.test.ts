@@ -64,6 +64,20 @@ describe('api.req 错误解析', () => {
     }
   })
 
+  it('FastAPI 422 校验错误数组 → 可读字段提示而非 [object Object]', async () => {
+    mockFetch(resp({ detail: [
+      { loc: ['body', 'data', 'target_horizon'], msg: 'Input should be less than or equal to 60', type: 'less_than_equal' },
+      { loc: ['body', 'expression'], msg: 'Field required', type: 'missing' },
+    ] }, 422))
+    try {
+      await api.evaluate({ expression: 'x' })
+      throw new Error('应当 reject')
+    } catch (e: any) {
+      expect(e.message).toBe('data.target_horizon: Input should be less than or equal to 60；expression: Field required')
+      expect(e.status).toBe(422)
+    }
+  })
+
   it('边界：非 JSON body → 回退到 statusText', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: false, status: 503, statusText: 'Service Unavailable',

@@ -48,6 +48,33 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
   }
 }
 
+/** 把 FastAPI 错误体解析为可读文案：支持字符串 detail、对象 report 与 422 校验错误数组。 */
+function parseErrorPayload(d: any, fallback: string): { msg: string; report: any } {
+  let msg = fallback
+  let report: any = null
+  if (!d || typeof d !== "object") return { msg, report }
+  const detail = d.detail
+  if (Array.isArray(detail)) {
+    const parts = detail.map((it: any) => {
+      if (!it || typeof it !== "object") return String(it)
+      const loc = Array.isArray(it.loc) ? it.loc.filter((x: any) => x !== "body").join(".") : ""
+      const text = typeof it.msg === "string" ? it.msg : JSON.stringify(it)
+      return loc ? `${loc}: ${text}` : text
+    }).filter(Boolean)
+    if (parts.length) msg = parts.join("；")
+  } else if (detail && typeof detail === "object") {
+    msg = detail.detail || detail.message || fallback
+    report = detail.report ?? d.report ?? null
+  } else if (typeof detail === "string" && detail) {
+    msg = detail
+    report = d.report ?? null
+  } else if (typeof d.error === "string" && d.error) {
+    msg = d.error
+    report = d.report ?? null
+  }
+  return { msg, report }
+}
+
 async function req<T = any>(path: string, options?: RequestInit, timeoutMs: number = DEFAULT_TIMEOUT_MS): Promise<T> {
   const res = await fetchWithTimeout(`${BASE}${path}`, {
     ...options,
@@ -58,14 +85,9 @@ async function req<T = any>(path: string, options?: RequestInit, timeoutMs: numb
     let report: any = null
     try {
       const d = await res.json()
-      // 上传校验失败时 detail 是对象：{ detail, report }
-      if (d && typeof d.detail === "object" && d.detail !== null) {
-        msg = d.detail.detail || msg
-        report = d.detail.report ?? d.report ?? null
-      } else {
-        msg = d.detail || d.error || msg
-        report = d.report ?? null
-      }
+      const parsed = parseErrorPayload(d, msg)
+      msg = parsed.msg
+      report = parsed.report
     } catch {}
     if (res.status === 401 && msg === res.statusText) msg = "未授权：请在设置页填写 API Key"
     if (res.status === 401 && typeof msg === "string" && !msg.includes("API Key")) msg = `${msg}（请在设置页填写 API Key）`
@@ -123,10 +145,9 @@ export const api = {
       let msg = "上传失败", report: any = null
       try {
         const d = await res.json()
-        if (d && typeof d.detail === "object" && d.detail !== null) {
-          msg = d.detail.detail || msg
-          report = d.detail.report ?? null
-        } else { msg = d.detail || msg }
+        const parsed = parseErrorPayload(d, msg)
+        msg = parsed.msg
+        report = parsed.report
       } catch {}
       const err: any = new Error(msg); err.report = report; err.status = res.status
       throw err

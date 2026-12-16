@@ -75,6 +75,34 @@ describe("Settings 页面", () => {
     expect(mockSetApiKey).toHaveBeenCalledWith("")
   })
 
+  it("数字字段清空后保存被拦截，不发送无效请求", async () => {
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("TASK_MAX_CONCURRENT")).toBeInTheDocument())
+    const row = screen.getByText("TASK_MAX_CONCURRENT").closest("div")!.parentElement!
+    const input = row.querySelector("input") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "" } })
+    expect(input.value).toBe("")
+    fireEvent.click(screen.getByText("保存配置"))
+    await waitFor(() => expect((screen.getByText("保存配置").closest("button") as HTMLButtonElement).disabled).toBe(false))
+    expect(api.setConfig).not.toHaveBeenCalled()
+  })
+
+  it("超出 schema 范围的数字在保存前被拦截", async () => {
+    ;(api.getConfig as any).mockResolvedValue({
+      schema: {
+        MAX_EXPR_LENGTH: { type: "int", default: 15, value: 15, desc: "表达式长度", min: 1, max: 100 },
+      },
+      config: { MAX_EXPR_LENGTH: 15 },
+    })
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("MAX_EXPR_LENGTH")).toBeInTheDocument())
+    const row = screen.getByText("MAX_EXPR_LENGTH").closest("div")!.parentElement!
+    fireEvent.change(row.querySelector("input") as HTMLInputElement, { target: { value: "999" } })
+    fireEvent.click(screen.getByText("保存配置"))
+    await waitFor(() => expect((screen.getByText("保存配置").closest("button") as HTMLButtonElement).disabled).toBe(false))
+    expect(api.setConfig).not.toHaveBeenCalled()
+  })
+
   it("可撤销未保存的修改并恢复输入值", async () => {
     render(<Settings />)
     await waitFor(() => expect(screen.getByText("MAX_EXPR_LENGTH")).toBeInTheDocument())

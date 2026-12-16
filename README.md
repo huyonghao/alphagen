@@ -106,6 +106,7 @@ web\start.bat              # Windows
 - **参数唯一真相源**：`web/api/catalog.py` 描述全部参数、算子、特征与预设，前端据此动态渲染表单（`components/ParamControls.tsx`），页面不硬编码默认值。
 - **全量暴露（最高优先级）**：后端所有参数、变量与输出都必须在前端可展示、可调、可维护；关键结果附完整 JSON 兜底。由 `tests/test_coverage_contract.py` 守护。
 - **运行时配置**：`web/api/config_store.py` 统一维护表达式常量、重计算并发与训练任务资源策略（重计算并发、队列保留、训练并发/超时/日志上限/任务保留），保存到 `out/runtime_config.json`（原子写、部分更新与既有值合并），`/api/config` 保存前做类型/范围/算子名单校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖。
+- **错误呈现与表单校验**：`api.ts` 统一解析 FastAPI 错误体（字符串 detail、校验报告对象、422 字段校验数组），错误信息可读且校验报告结构化透传；设置页保存前校验数字非空/有限值/整数/范围与列表数字格式，阻止 NaN/空值提交。
 - **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。
 - **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验；接口、任务命令与实验清单均把服务器绝对路径收敛为逻辑/相对路径。表达式评价、回测、稳健性、撮合模拟、数据校验/预览/治理/生成等重计算接口统一受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，HTTP 请求饱和时返回 429，队列任务可等待最多 30 秒名额；只读数据按 mtime 做 LRU 缓存。
 - **输入与资源边界**：Web 表达式默认 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`），`OPERATORS` 配置同时作为 Web 表达式解析/评价的算子白名单；上传单文件 50MB 且与生成/治理/fuyao 下载共享目录总配额 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（默认 1024MB）限制，所有数据落盘统一唯一临时名 + 原子替换；数据列表与路径解析过滤隐藏文件及 `__uploading__*` 临时文件；JSON 请求体上限 `ALPHAGEN_MAX_BODY_BYTES`（默认 16MB）；预览 `rows` 与队列 `limit` 有界；写操作可按来源限流（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭）。
@@ -142,7 +143,7 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 
 ```bash
 PYTHONPATH=. python -m pytest tests/ -q      # 后端 435 项
-cd web/frontend && pnpm test                 # 前端 96 项（vitest，19 个测试文件）
+cd web/frontend && pnpm test                 # 前端 99 项（vitest，19 个测试文件）
 cd web/frontend && pnpm run typecheck        # 仅类型检查（tsc -b）
 cd web/frontend && pnpm run build            # 类型检查 + 生产构建
 ```

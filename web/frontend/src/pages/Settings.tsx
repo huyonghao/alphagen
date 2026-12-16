@@ -70,20 +70,47 @@ export default function Settings() {
     if (saving) return
     setSaving(true)
     try {
-      // 把列表文本解析回数组
+      // 把列表文本解析回数组；数字字段在前端先做非空/有限值/范围校验，避免发送 null/NaN
       const payload: Record<string, any> = { ...draft }
-      Object.entries(schema).forEach(([k, item]) => {
+      for (const [k, item] of Object.entries(schema)) {
         if (["int_list", "float_list", "str_list"].includes(item.type)) {
           const parts = (listText[k] || "").split(",").map((s) => s.trim()).filter(Boolean)
-          if (item.type === "int_list") payload[k] = parts.map(Number).filter((n) => !isNaN(n))
-          else if (item.type === "float_list") payload[k] = parts.map(Number).filter((n) => !isNaN(n))
-          else payload[k] = parts
-        } else if (item.type === "int") {
-          payload[k] = Number(draft[k])
-        } else if (item.type === "float") {
-          payload[k] = Number(draft[k])
+          if (item.type === "int_list" || item.type === "float_list") {
+            const nums = parts.map(Number)
+            if (nums.some((n) => !Number.isFinite(n)) || (item.type === "int_list" && nums.some((n) => !Number.isInteger(n)))) {
+              toast.error("保存失败", `${k} 需填写以逗号分隔的数字`)
+              return
+            }
+            payload[k] = nums
+          } else {
+            payload[k] = parts
+          }
+        } else if (item.type === "int" || item.type === "float") {
+          const raw = payload[k]
+          if (raw === "" || raw === null || raw === undefined) {
+            toast.error("保存失败", `${k} 不能为空，请填写有效数字`)
+            return
+          }
+          const num = typeof raw === "number" ? raw : Number(raw)
+          if (!Number.isFinite(num)) {
+            toast.error("保存失败", `${k} 需为有效数字`)
+            return
+          }
+          if (item.type === "int" && !Number.isInteger(num)) {
+            toast.error("保存失败", `${k} 需为整数`)
+            return
+          }
+          if (item.min !== undefined && num < item.min) {
+            toast.error("保存失败", `${k} 不能小于 ${item.min}`)
+            return
+          }
+          if (item.max !== undefined && num > item.max) {
+            toast.error("保存失败", `${k} 不能大于 ${item.max}`)
+            return
+          }
+          payload[k] = num
         }
-      })
+      }
       await api.setConfig(payload)
       toast.success("配置已保存", "训练时将自动生效")
       load()
@@ -169,7 +196,16 @@ export default function Settings() {
                       className="h-8 font-mono text-xs"
                       value={draft[k] ?? ""}
                       min={item.min} max={item.max} step={item.step}
-                      onChange={(e) => setDraft({ ...draft, [k]: item.type === "int" ? parseInt(e.target.value) : item.type === "float" ? parseFloat(e.target.value) : e.target.value })}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        if (item.type === "int" || item.type === "float") {
+                          if (raw.trim() === "") { setDraft({ ...draft, [k]: "" }); return }
+                          const n = Number(raw)
+                          setDraft({ ...draft, [k]: Number.isFinite(n) ? n : raw })
+                        } else {
+                          setDraft({ ...draft, [k]: raw })
+                        }
+                      }}
                     />
                   )}
                 </div>
@@ -206,7 +242,12 @@ export default function Settings() {
                     className="h-8 font-mono text-xs"
                     value={draft[k] ?? ""}
                     min={item.min} max={item.max} step={item.step}
-                    onChange={(e) => setDraft({ ...draft, [k]: parseInt(e.target.value) })}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      if (raw.trim() === "") { setDraft({ ...draft, [k]: "" }); return }
+                      const n = Number(raw)
+                      setDraft({ ...draft, [k]: Number.isFinite(n) ? n : raw })
+                    }}
                   />
                 </div>
               ))}
