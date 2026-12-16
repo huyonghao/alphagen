@@ -34,7 +34,7 @@
 | 看板 | React + FastAPI 九页面，由 catalog 动态渲染，参数零硬编码 |
 | 性能 | 坐标下降权重求解、纯 torch 秩次、求值缓存、滚动向量化等（实测见 ARCHIVE 第 17 章） |
 | 依赖 | Python 3.15 + 最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），已移除冒牌 qlib |
-| 测试 | 后端 392 项 pytest + 前端 66 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 396 项 pytest + 前端 66 项 vitest，前后端全覆盖契约守护 |
 
 ## 2. 快速开始
 
@@ -159,7 +159,7 @@ web\start.bat                # Windows 双击即可
 | **多市场接入** | `single_asset/markets.py` | 中国 A 股（CN）/ 中国香港（HK）/ 美国（US）规则：币种、交易时段、结算制度、涨跌停、交易单位、佣金/最低佣金/印花税/过户费、交易日历；全部字段可由前端修改并经校验后原子落盘（`out/market_rules.json`），撮合与回测市场成本模型实时生效 |
 | **因子知识库** | `single_asset/knowledge_base.py` | JSON 原子落盘；分类/标签/来源/指标；全文检索、去重、更新、删除、从因子池批量导入、Markdown 导出 |
 | **异步任务队列** | `web/api/task_queue.py` | 优先级队列 + 有界 worker 池 + 容量上限 + 取消；任务持久化，重启时未完成任务标记 interrupted；内置 backtest / robustness / knowledge_export 处理器 |
-| **实验追踪** | `GET /api/experiments`、`/api/experiments/detail` | 扫描 out 目录下训练产出的 `experiment.json`，展示状态、参数/数据集/切分指纹、结果与错误；前端「实验追踪」标签页支持状态筛选、关键字与详细 JSON 查看 |
+| **实验追踪** | `GET /api/experiments`、`/api/experiments/detail` | 扫描 out 目录下各方法（RL/GP/LLM/Alpha158+LGBM/Naive）产出的 `experiment.json`，展示状态、参数/数据集/切分指纹、结果与错误；参数中的密钥/令牌字段自动脱敏不落盘；前端「实验追踪」标签页支持状态筛选、关键字与详细 JSON 查看 |
 | **前端产品功能** | `web/frontend/src/pages/Research.tsx` | 六标签页：稳健性检验、市场与撮合（含冲击标定）、因子知识库、数据治理（公司行为/股票池）、异步队列、实验追踪；十个参数组（execution/order/calibration/robustness/governance/knowledge/queue/market_validate/experiment/market_rule_fields）全部由 catalog 动态渲染，输出摘要 + 完整 JSON 双展示，标定结果可回填撮合配置；侧边栏「研究与稳健性」入口 |
 
 ## 8. 回测、配置与真相源
@@ -167,7 +167,7 @@ web\start.bat                # Windows 双击即可
 - **回测**：单标的为「信号 → z-score → tanh 仓位 → 扣双边成本 → 净值」的择时简化回测；横截面为等权组合。指标包含 `total_return/annual_return/max_drawdown/sharpe/win_rate`。各方法在样本外信号上落盘真实 `trade_metrics`（统一纯函数 `single_asset/trade_metrics.py`）；方法对比页的 IC/收益/回撤为示意值，真实值见因子池页。
 - **基准**：`POST /api/backtest/run` 返回净值曲线、`logs` 与 `trace`；回测页「基准净值」即 Naive 基线。历史产物缺少 `trade_metrics` 时显示「—」，不做编造。
 - **参数真相源**：`web/api/catalog.py` 是参数、算子、特征与预设的结构化真相源，前端据此动态渲染表单；用户参数、密钥与常量由前端维护并随请求传入，后端不通过环境变量读取用户参数、不留隐藏默认值。
-- **运行时配置（Settings 可编辑）**：`web/api/config_store.py` 的 `SCHEMA` 统一维护表达式/算子常量与训练任务资源策略（`TASK_MAX_CONCURRENT` 并发上限、`TASK_TIMEOUT_SECONDS` 运行时限、`TASK_LOG_MAX_BYTES` 日志上限、`TASK_RETENTION_DAYS` / `TASK_MAX_HISTORY` 历史保留），保存到 `runtime_config.json` 后即时生效；部署级 `ALPHAGEN_*` 环境变量仅作显式覆盖。
+- **运行时配置（Settings 可编辑）**：`web/api/config_store.py` 的 `SCHEMA` 统一维护表达式/算子常量与训练任务资源策略（`TASK_MAX_CONCURRENT` 并发上限、`TASK_TIMEOUT_SECONDS` 运行时限、`TASK_LOG_MAX_BYTES` 日志上限、`TASK_RETENTION_DAYS` / `TASK_MAX_HISTORY` 历史保留），保存到 `runtime_config.json` 后即时生效，保存前按 schema 做类型与范围校验（非法配置 400 且不污染已存配置）；部署级 `ALPHAGEN_*` 环境变量仅作显式覆盖。
 - **设计总纲（最高优先级）**：后端**所有参数、变量与输出**必须在前端展示与维护——请求字段、算法开关、默认值、枚举、引擎内部配置、响应每个字段都要有可见、可调、可消费的前端入口；关键结果附完整 JSON 视图兜底，前端可回填/编辑/取消/刷新形成闭环。守护测试见 `tests/test_coverage_contract.py`。
 - **各页面输出与参数覆盖**：挖掘页捕获并展示子进程 `[RESULT_JSON]` 完整结果与任务全量字段；表达式实验室的评价参数（预测周期/IC 周期/回看天数/评价截止日）由 `catalog.evaluate_params` 动态渲染并附完整输出 JSON；因子池页展示 `trade_metrics` 全部指标；数据页完整展示校验报告全部统计项；设置页展示系统状态全量字段。
 - **全局配置**：`GET/POST /api/config`、`POST /api/config/reset`。
@@ -190,7 +190,7 @@ web\start.bat                # Windows 双击即可
 ## 10. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 392 项
+python -m pytest tests/ -q                 # 后端 396 项
 cd web/frontend && pnpm test               # 前端 66 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```

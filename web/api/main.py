@@ -444,7 +444,10 @@ def config_get():
 
 @app.post("/api/config")
 def config_set(payload: Dict[str, Any] = Body(...)):
-    cfg = config_store.save_config(payload)
+    try:
+        cfg = config_store.save_config(payload)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
     config_store.apply_to_env()  # 立即对主进程后续 import 生效
     return {"ok": True, "config": cfg, "env": config_store.config_to_env(cfg)}
 

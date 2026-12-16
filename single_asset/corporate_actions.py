@@ -82,17 +82,21 @@ def validate_corporate_actions(actions: pd.DataFrame) -> pd.DataFrame:
     df["ratio"] = df["ratio"].fillna(1.0)
     if (df["ratio"] <= 0).any():
         raise CorporateActionError("拆股/配股比例必须为正数")
-    if df["symbol"].notna().any() if "symbol" in df.columns else False:
-        df["symbol"] = df["symbol"].astype(str)
+    if "symbol" in df.columns:
+        # 保留缺失值为 NaN（单标的文件可能整列为空），非空值去空白转字符串
+        df["symbol"] = df["symbol"].where(
+            df["symbol"].isna(),
+            df["symbol"].astype(str).str.strip(),
+        )
     df = df.sort_values("date").reset_index(drop=True)
-    if df.duplicated(subset=[c for c in ("date", "symbol", "action_type") if c in df.columns]).any():
+    keys = [c for c in ("date", "symbol", "action_type") if c in df.columns]
+    if df.duplicated(subset=keys).any():
         # 同一标的同日同类事件合并：比例累乘、现金累加
-        keys = [c for c in ("date", "symbol", "action_type") if c in df.columns]
         agg = {c: "first" for c in df.columns if c not in keys}
         agg["ratio"] = "prod"
         if "cash" in df.columns:
             agg["cash"] = "sum"
-        df = df.groupby(keys, as_index=False, sort=True).agg(agg)
+        df = df.groupby(keys, as_index=False, sort=True, dropna=False).agg(agg)
     return df
 
 
@@ -208,7 +212,10 @@ def apply_corporate_actions(
     events = validate_corporate_actions(actions)
     df = data.copy()
     symbol_col = next((c for c in ("instrument", "symbol", "ticker", "code") if c in df.columns), None)
-    event_symbol_col = "symbol" if "symbol" in events.columns else None
+    # 事件表有 symbol 列但整列为空时，按单标的/全部标的处理
+    event_symbol_col = (
+        "symbol" if "symbol" in events.columns and events["symbol"].notna().any() else None
+    )
 
     if symbol_col is None:
         # 单标的：事件表若带 symbol 仅取第一个标的或忽略

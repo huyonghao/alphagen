@@ -865,3 +865,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **前端分组维护**：Settings 页将 `TASK_*` 配置单独成卡「训练任务资源与保留策略（可编辑）」，由 `/api/config` schema 动态渲染并随保存提交；`train_start` 将 `resource_limits` 写入任务快照，挖掘页 `TaskOutput` 展示并发上限与运行时限。
 - **队列失败语义**：`backtest` 异步任务处理器在引擎返回 `ok=false` 时抛出异常，使任务状态正确标记为 `failed` 并携带错误信息，而不是 succeeded 但内含错误字典。
 - **测试**：新增配置驱动任务限制测试（含环境变量覆盖优先级）、队列回测失败测试、设置页 schema 渲染契约测试与前端 Settings 保存测试。
+
+
+### 18.6 配置校验、数据治理边界修复与全方法实验清单
+
+- **运行时配置校验**：`config_store.validate_config` 按 SCHEMA 校验整数/浮点/列表类型、范围与有限值，`OPERATORS` 不允许为空；`/api/config` 对非法配置返回 400 且不覆盖既有 `runtime_config.json`。
+- **数据治理边界修复**：`universe.validate_universe` 在部分上市日缺失时仍校验已有上市/退市日组合；`corporate_actions.validate_corporate_actions` 保留 symbol 缺失值并 `groupby(dropna=False)`，事件表 symbol 列整列为空时回退为全标的处理。
+- **全方法实验清单**：`ExperimentRegistry.record` 统一在 `<save_dir>/experiments/<name>_<timestamp>/experiment.json` 写清单，GP/LLM（`all_methods`）、Alpha158+LGBM、Naive 入口均接入并回传 `experiment_path`；`ExperimentRegistry` 自动脱敏 `api_key/secret/password/token` 字段，密钥不落盘。
+- **测试**：新增非法配置拒绝且不污染测试、股票池部分日期缺失校验测试、公司行为空 symbol 列测试、实验清单脱敏与 Naive 清单生成/后端扫描测试。

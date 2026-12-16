@@ -54,6 +54,23 @@ def _dependency_lock_hash(cwd: Path) -> str | None:
     return None
 
 
+_SENSITIVE_KEY_TOKENS = ("api_key", "apikey", "secret", "password", "token")
+
+
+def _redact(value: Any) -> Any:
+    """移除参数中的敏感字段（如 LLM API Key），保证密钥不落盘。"""
+    if isinstance(value, Mapping):
+        out = {}
+        for k, v in value.items():
+            if any(tok in str(k).lower() for tok in _SENSITIVE_KEY_TOKENS):
+                continue
+            out[str(k)] = _redact(v)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [_redact(item) for item in value]
+    return value
+
+
 def _json_safe(value: Any) -> Any:
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
@@ -83,6 +100,7 @@ class ExperimentRegistry:
         data_dates: tuple[str | None, str | None] | None = None,
     ) -> "ExperimentRegistry":
         registry = cls(run_dir)
+        parameters = _redact(dict(parameters))
         data = Path(data_path).expanduser() if data_path else None
         manifest = {
             "schema_version": 1,
@@ -144,10 +162,30 @@ class ExperimentRegistry:
         manifest.update({
             "status": "completed",
             "finished_at": datetime.now(timezone.utc).isoformat(),
-            "result": _json_safe(result or {}),
+            "result": _json_safe(_redact(result or {})),
             "error": None,
         })
         self._write(manifest)
+
+    @classmethod
+    def record(
+        cls,
+        base_dir: str | os.PathLike[str],
+        name: str,
+        *,
+        parameters: Mapping[str, Any],
+        result: Mapping[str, Any] | None = None,
+        data_path: str | os.PathLike[str] | None = None,
+        data_dates: tuple[str | None, str | None] | None = None,
+    ) -> str:
+        """在 base_dir/experiments/<name>_<timestamp>/ 写入一次完整实验清单，返回路径。"""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S%f")
+        run_dir = Path(base_dir) / "experiments" / f"{name}_{stamp}"
+        registry = cls.start(
+            run_dir, parameters=parameters, data_path=data_path, data_dates=data_dates
+        )
+        registry.finish(result=result)
+        return str(registry.path)
 
     def fail(self, error: BaseException) -> None:
         manifest = self._read()

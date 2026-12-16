@@ -58,10 +58,10 @@ def validate_universe(universe: pd.DataFrame) -> pd.DataFrame:
         if col not in df.columns:
             df[col] = pd.NaT
         df[col] = pd.to_datetime(df[col], errors="coerce")
-    if df["list_date"].notna().all() and df["delist_date"].notna().any():
-        bad = df[df["delist_date"].notna() & (df["delist_date"] < df["list_date"])]
-        if len(bad):
-            raise UniverseError(f"股票池存在退市日早于上市日的记录: {bad['symbol'].head(3).tolist()}")
+    both = df["list_date"].notna() & df["delist_date"].notna()
+    bad = df[both & (df["delist_date"] < df["list_date"])]
+    if len(bad):
+        raise UniverseError(f"股票池存在退市日早于上市日的记录: {bad['symbol'].head(3).tolist()}")
     if df.duplicated(subset=["symbol"]).any():
         raise UniverseError("股票池存在重复标的")
     if "market" not in df.columns:

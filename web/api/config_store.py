@@ -94,8 +94,55 @@ def load_config() -> Dict[str, Any]:
     return data
 
 
+def validate_config(data: Dict[str, Any]) -> Dict[str, Any]:
+    """按 SCHEMA 校验并规范化配置值；未知键忽略，非法值抛出 ValueError。"""
+    if not isinstance(data, dict):
+        raise ValueError("配置必须是键值对象")
+    clean: Dict[str, Any] = {}
+    for key, spec in SCHEMA.items():
+        if key not in data:
+            continue
+        value = data[key]
+        ftype = spec["type"]
+        if ftype in ("int", "float"):
+            if isinstance(value, bool):
+                raise ValueError(f"{key} 需要数值，收到布尔值")
+            try:
+                num = int(value) if ftype == "int" else float(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} 需要{'整数' if ftype == 'int' else '数值'}")
+            if ftype == "float" and not (num == num and abs(num) != float("inf")):
+                raise ValueError(f"{key} 需要有限数值")
+            if "min" in spec and num < spec["min"]:
+                raise ValueError(f"{key} 不能小于 {spec['min']}")
+            if "max" in spec and num > spec["max"]:
+                raise ValueError(f"{key} 不能大于 {spec['max']}")
+            clean[key] = num
+        elif ftype in ("int_list", "float_list", "str_list"):
+            if not isinstance(value, (list, tuple)):
+                raise ValueError(f"{key} 需要列表")
+            if ftype == "str_list":
+                items = [str(v) for v in value if str(v) != ""]
+                if key == "OPERATORS" and not items:
+                    raise ValueError("OPERATORS 至少保留一个算子")
+                clean[key] = items
+            else:
+                items = []
+                for v in value:
+                    if isinstance(v, bool):
+                        raise ValueError(f"{key} 列表元素需要数值")
+                    try:
+                        items.append(int(v) if ftype == "int_list" else float(v))
+                    except (TypeError, ValueError):
+                        raise ValueError(f"{key} 列表元素需要数值")
+                clean[key] = items
+        else:
+            clean[key] = value
+    return clean
+
+
 def save_config(data: Dict[str, Any]) -> Dict[str, Any]:
-    clean = {k: data[k] for k in SCHEMA if k in data}
+    clean = validate_config(data)
     STORE_PATH.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
     return load_config()
 

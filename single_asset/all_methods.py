@@ -237,6 +237,12 @@ def main(argv=None):
         json.dump(saved, f, indent=2, default=str)
     result["pool_path"] = out_path
     result["trade_metrics"] = saved["trade_metrics"]
+    from single_asset.experiment_registry import ExperimentRegistry
+    result["experiment_path"] = ExperimentRegistry.record(
+        args.save_dir, args.method,
+        parameters={**vars(args), "elapsed_sec": result.get("elapsed_sec")},
+        result=result, data_path=args.data,
+    )
     print("[RESULT_JSON] " + json.dumps(result, ensure_ascii=False))
     return result
 

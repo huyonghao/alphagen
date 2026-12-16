@@ -701,3 +701,114 @@ def test_queue_backtest_handler_fails_on_engine_error():
             {"params": {"cost_model": "bad"}, "expression": "", "data": ""},
             threading.Event(),
         )
+
+
+def test_runtime_config_rejects_invalid_values_without_corrupting_store(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from web.api import config_store
+    from web.api import main as M
+
+    monkeypatch.setattr(config_store, "STORE_PATH", tmp_path / "runtime_config.json")
+    client = TestClient(M.app)
+    ok = client.post("/api/config", json={"MAX_EXPR_LENGTH": 18, "TASK_MAX_CONCURRENT": 2})
+    assert ok.status_code == 200
+    for bad in (
+        {"MAX_EXPR_LENGTH": 9999},
+        {"MAX_EXPR_LENGTH": "not-a-number"},
+        {"MAX_EXPR_LENGTH": True},
+        {"TASK_MAX_CONCURRENT": 0},
+        {"OPERATORS": []},
+        {"DELTA_TIMES": "1,5"},
+        {"DELTA_TIMES": ["x"]},
+    ):
+        resp = client.post("/api/config", json=bad)
+        assert resp.status_code == 400, bad
+    # 失败的保存不得污染已保存配置
+    cfg = config_store.load_config()
+    assert cfg["MAX_EXPR_LENGTH"] == 18 and cfg["TASK_MAX_CONCURRENT"] == 2
+
+
+def test_universe_rejects_inverted_dates_even_with_partial_list_dates():
+    import pandas as pd
+    from single_asset.universe import UniverseError, validate_universe
+
+    bad = pd.DataFrame({
+        "symbol": ["A", "B"],
+        "list_date": [pd.Timestamp("2020-01-01"), None],
+        "delist_date": [pd.Timestamp("2019-01-01"), pd.Timestamp("2021-01-01")],
+    })
+    try:
+        validate_universe(bad)
+    except UniverseError as ex:
+        assert "退市日早于上市日" in str(ex)
+    else:
+        raise AssertionError("部分 list_date 缺失时仍应校验已有上市/退市日组合")
+
+
+def test_corporate_actions_blank_symbol_column_falls_back_to_all_symbols():
+    import pandas as pd
+    from single_asset.corporate_actions import apply_corporate_actions
+
+    data = pd.DataFrame({
+        "date": pd.bdate_range("2020-01-01", periods=4),
+        "symbol": ["A"] * 4,
+        "close": [10.0, 10.0, 5.0, 5.0],
+    })
+    actions = pd.DataFrame({
+        "date": ["2020-01-03"],
+        "symbol": [None],
+        "action_type": ["split"],
+        "ratio": [2.0],
+    })
+    out = apply_corporate_actions(data, actions, method="forward")
+    # 前复权：除权日之前的收盘价按 1/2 调整
+    assert list(out["close"].round(4)) == [5.0, 5.0, 5.0, 5.0]
+
+
+def test_experiment_registry_redacts_secrets_and_methods_write_manifests(tmp_path):
+    import json
+    import numpy as np
+    import pandas as pd
+    from single_asset.experiment_registry import ExperimentRegistry
+    from single_asset import naive_baseline
+
+    reg = ExperimentRegistry.start(tmp_path / "r1", parameters={
+        "llm_api_key": "sk-secret", "model": "gpt", "nested": {"api_token": "x", "ok": 1},
+    })
+    reg.finish(result={"ok": True})
+    manifest = json.loads((tmp_path / "r1" / "experiment.json").read_text(encoding="utf-8"))
+    assert "llm_api_key" not in manifest["parameters"]
+    assert "api_token" not in manifest["parameters"]["nested"]
+    assert manifest["parameters"]["model"] == "gpt"
+
+    # Naive CLI 入口应写入 experiments/<name>_<ts>/experiment.json
+    n = 120
+    close = np.linspace(10, 15, n)
+    dates = pd.date_range("2020-01-01", periods=n)
+    csv = tmp_path / "single.csv"
+    pd.DataFrame({
+        "date": dates, "open": close, "high": close * 1.01, "low": close * 0.99,
+        "close": close, "volume": 1000.0,
+    }).to_csv(csv, index=False)
+    out_dir = tmp_path / "out"
+    result = naive_baseline.main([
+        "--mode", "single", "--data", str(csv), "--save_dir", str(out_dir),
+    ])
+    exp_path = result["experiment_path"]
+    assert exp_path.endswith("experiment.json")
+    manifest = json.loads(Path(exp_path).read_text(encoding="utf-8"))
+    assert manifest["status"] == "completed"
+    assert manifest["parameters"]["mode"] == "single"
+    assert manifest["result"]["method"] == "naive"
+    # 能被后端实验列表接口扫描（save_dir 在 out 目录下）
+    from fastapi.testclient import TestClient
+    from web.api import main as M
+    monkeypatch_root = tmp_path / "out"
+    original = M.OUT_DIR
+    M.OUT_DIR = monkeypatch_root
+    try:
+        listed = TestClient(M.app).get("/api/experiments").json()
+        assert listed["total"] == 1
+        assert "naive_single" in listed["items"][0]["run_dir"]
+    finally:
+        M.OUT_DIR = original
