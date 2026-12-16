@@ -404,9 +404,29 @@ EXECUTION_PARAMS = [
     {"key": "participation_rate", "label": "最大参与率", "type": "float", "default": 0.10, "min": 0.001, "max": 1.0, "step": 0.01, "desc": "单笔委托最多成交当日市场成交量的比例"},
     {"key": "slippage_bps", "label": "滑点 (bps)", "type": "float", "default": 2.0, "min": 0.0, "max": 100.0, "step": 0.5},
     {"key": "half_spread_bps", "label": "半价差 (bps)", "type": "float", "default": 1.0, "min": 0.0, "max": 100.0, "step": 0.5},
+    {"key": "impact_eta", "label": "冲击系数 eta", "type": "float", "default": 0.0, "min": 0.0, "max": 1000.0, "step": 0.5, "desc": "平方根冲击项 bps / sqrt(participation)，可由标定结果回填"},
+    {"key": "impact_gamma", "label": "冲击系数 gamma", "type": "float", "default": 0.0, "min": 0.0, "max": 1000.0, "step": 0.5, "desc": "线性冲击项 bps / participation"},
+    {"key": "impact_alpha", "label": "冲击常数 alpha", "type": "float", "default": 0.0, "min": -1000.0, "max": 1000.0, "step": 0.5, "desc": "冲击常数项 (bps)"},
     {"key": "allow_partial", "label": "允许部分成交", "type": "bool", "default": True},
     {"key": "enforce_price_limit", "label": "涨跌停校验", "type": "bool", "default": True},
     {"key": "enforce_lot_size", "label": "最小交易单位取整", "type": "bool", "default": True},
+]
+
+# 订单字段（撮合页动态渲染）
+ORDER_PARAMS = [
+    {"key": "date", "label": "委托日期（空=首日）", "type": "str", "default": ""},
+    {"key": "symbol", "label": "标的", "type": "str", "default": "ASSET"},
+    {"key": "side", "label": "方向", "type": "select", "default": "buy", "options": ["buy", "sell"]},
+    {"key": "order_type", "label": "订单类型", "type": "select", "default": "market", "options": ["market", "limit"]},
+    {"key": "quantity", "label": "数量", "type": "float", "default": 100, "min": 0, "max": 100000000, "step": 100},
+    {"key": "limit_price", "label": "限价（可选）", "type": "str", "default": ""},
+    {"key": "prev_close", "label": "昨收（可选）", "type": "str", "default": ""},
+]
+
+# 冲击模型标定输入列名
+CALIBRATION_PARAMS = [
+    {"key": "participation_col", "label": "参与率列名", "type": "str", "default": "participation"},
+    {"key": "slippage_col", "label": "滑点列名", "type": "str", "default": "slippage_bps"},
 ]
 
 # 稳健性检验参数
@@ -414,6 +434,33 @@ ROBUSTNESS_PARAMS = [
     {"key": "annualization", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1},
     {"key": "n_splits", "label": "CSCV 分块数", "type": "int", "default": 8, "min": 4, "max": 16, "step": 2, "desc": "PBO 组合对称交叉验证的时间分块数量（偶数）"},
     {"key": "n_trials", "label": "多重检验次数", "type": "int", "default": 1, "min": 1, "max": 10000, "step": 1, "desc": "DSR 校正所用有效独立试验次数"},
+    {"key": "max_combinations", "label": "CSCV 最大组合数", "type": "int", "default": 2000, "min": 1, "max": 100000, "step": 100, "desc": "超过时按等间隔确定性抽样，保证可复现"},
+]
+
+# 数据治理参数（公司行为 / point-in-time 股票池）
+GOVERNANCE_PARAMS = [
+    {"key": "corporate_method", "label": "公司行为复权方式", "type": "select", "default": "forward", "options": ["forward", "backward"], "desc": "forward=前复权（最新价保持真实），backward=后复权（最早价保持真实）"},
+    {"key": "universe_adjustment", "label": "股票池复权方式", "type": "select", "default": "forward", "options": ["forward", "backward"]},
+    {"key": "output", "label": "输出文件名（空=自动）", "type": "str", "default": ""},
+]
+
+# 因子知识库参数
+KNOWLEDGE_PARAMS = [
+    {"key": "source", "label": "来源", "type": "select", "default": "manual", "options": ["manual", "pool", "research", "llm"], "desc": "因子条目来源标记"},
+    {"key": "limit", "label": "列表上限", "type": "int", "default": 200, "min": 1, "max": 1000, "step": 10},
+]
+
+# 异步队列参数
+QUEUE_PARAMS = [
+    {"key": "job_type", "label": "任务类型", "type": "select", "default": "robustness", "options": ["backtest", "robustness", "knowledge_export"]},
+    {"key": "priority", "label": "优先级", "type": "int", "default": 0, "min": -100, "max": 100, "step": 1, "desc": "数值越大越先执行"},
+    {"key": "limit", "label": "任务列表上限", "type": "int", "default": 50, "min": 1, "max": 200, "step": 10},
+]
+
+# 市场校验参数
+MARKET_VALIDATE_PARAMS = [
+    {"key": "market", "label": "校验市场", "type": "select", "default": "CN", "options": ["CN", "HK", "US"]},
+    {"key": "data", "label": "数据文件名", "type": "str", "default": ""},
 ]
 
 # 数据生成参数（几何布朗运动，原来写死；现前端可调）
@@ -492,7 +539,13 @@ CATALOG = {
     "expression_presets": EXPRESSION_PRESETS,
     "markets": list_markets(),
     "execution_params": EXECUTION_PARAMS,
+    "order_params": ORDER_PARAMS,
+    "calibration_params": CALIBRATION_PARAMS,
     "robustness_params": ROBUSTNESS_PARAMS,
+    "governance_params": GOVERNANCE_PARAMS,
+    "knowledge_params": KNOWLEDGE_PARAMS,
+    "queue_params": QUEUE_PARAMS,
+    "market_validate_params": MARKET_VALIDATE_PARAMS,
     "knowledge_categories": KNOWLEDGE_CATEGORIES,
     "queue_config": {"max_workers": 2, "max_size": 100, "types": ["backtest", "robustness", "knowledge_export"]},
     "project": {

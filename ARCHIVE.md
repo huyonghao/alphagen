@@ -822,3 +822,13 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **异步任务队列**：`web/api/task_queue.py` 实现优先级 + 有界并发 + 取消 + 状态持久化 + 重启恢复；端点 `/api/queue/*`，内置 backtest/robustness/knowledge_export 处理器。
 - **前端产品功能**：新增 `/research` 页面（五标签：稳健性检验、市场与撮合、因子知识库、数据治理、异步队列），catalog 增加 `markets/execution_params/robustness_params/knowledge_categories/queue_config` 并由前端动态渲染；前后端覆盖契约测试通过。
 - **测试**：新增 `tests/test_extended_capabilities.py`（22 项）与 `web/frontend/src/pages/Research.test.tsx`（5 项）。
+
+
+### 18.1 参数/变量/输出前端全覆盖加固
+
+按「后端所有参数、变量与输出必须在前端展示与维护」的设计总纲完成加固：
+
+- catalog 新增参数组：`order_params`、`calibration_params`、`governance_params`、`knowledge_params`、`queue_params`、`market_validate_params`；`execution_params` 补齐 `impact_eta/gamma/alpha`，`robustness_params` 补齐 `max_combinations`。
+- 后端 API 打通并透传新字段：稳健性 `max_combinations`、冲击标定 `participation_col/slippage_col`、异步稳健性任务 payload。
+- 研究页统一由通用 `ParamControl`/`ParamsGrid` 渲染全部参数组（含 bool 开关），展示撮合费用/冲击/滑点明细、市场全字段、知识库来源/指标/统计、队列进度与任务详情，并为所有结果提供完整 JSON 兜底与标定回填。
+- 契约测试扩展：新增参数组渲染检查、引擎内部参数（`DEFAULT_EXECUTION_CONFIG`、稳健性入参、订单字段、标定列名）暴露检查；新增后端参数透传测试 2 项。

@@ -513,3 +513,32 @@ def test_api_corporate_actions_and_universe_apply(tmp_path, monkeypatch):
     assert bad.status_code == 400
     bad2 = client.post("/api/data/corporate_actions/apply", json={"filename": "panel.csv", "actions": []})
     assert bad2.status_code == 400
+
+
+def test_robustness_forwards_max_combinations():
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    mat = rng.normal(0.0004, 0.01, (96, 4))
+    resp = client.post("/api/robustness/analyze", json={
+        "returns": mat.tolist(), "n_trials": 4, "n_splits": 4, "max_combinations": 3,
+    })
+    assert resp.status_code == 200
+    pbo = resp.json()["result"]["pbo"]
+    assert pbo["n_combinations"] <= 3
+
+
+def test_calibration_forwards_custom_column_names():
+    trades = [
+        {"p": 0.01, "s": 2.0},
+        {"p": 0.04, "s": 3.5},
+        {"p": 0.09, "s": 5.0},
+        {"p": 0.16, "s": 6.8},
+    ]
+    resp = client.post("/api/execution/calibrate", json={
+        "trades": trades, "participation_col": "p", "slippage_col": "s",
+    })
+    assert resp.status_code == 200
+    result = resp.json()["result"]
+    assert result["n_obs"] == 4
+    assert result["r2"] > 0.9

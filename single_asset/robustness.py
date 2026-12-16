@@ -181,6 +181,7 @@ def analyze_strategy_returns(
     n_trials: Optional[int] = None,
     annualization: int = 252,
     n_splits: int = 8,
+    max_combinations: int = 2000,
 ) -> Dict[str, Any]:
     """统一入口：对单条或矩阵策略收益同时产出 PBO 与 DSR。
 
@@ -198,7 +199,9 @@ def analyze_strategy_returns(
     if arr.ndim != 2:
         raise ValueError("returns 必须是一维或二维数组")
     n_obs, n_series = arr.shape
-    pbo = probability_of_backtest_overfitting(arr, n_splits=n_splits)
+    pbo = probability_of_backtest_overfitting(
+        arr, n_splits=n_splits, max_combinations=max_combinations
+    )
     # 用等权组合收益代表整体，同时给出逐个策略的 DSR 最大值作为多重检验版本
     equal_weight = np.nanmean(arr, axis=1)
     sr, skew, kurt, _ = _moment_stats(equal_weight)

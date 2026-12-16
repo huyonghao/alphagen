@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ShieldCheck, Database, BookOpen, Cpu, ListChecks, RefreshCw, Play, Trash2, Download } from "lucide-react"
+import { ShieldCheck, Database, BookOpen, Cpu, ListChecks, RefreshCw, Play, Trash2, Download, Save, Search } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -8,7 +8,120 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import { api, type Catalog } from "@/lib/api"
+import { api, type Catalog, type ParamDef } from "@/lib/api"
+
+type Param = {
+  key: string
+  label: string
+  type: string
+  default?: any
+  options?: string[]
+  step?: number
+  min?: number
+  max?: number
+  desc?: string
+  sensitive?: boolean
+}
+
+function initParams(list: Param[] | undefined): Record<string, any> {
+  const out: Record<string, any> = {}
+  ;(list || []).forEach((p) => { out[p.key] = p.default })
+  return out
+}
+
+/** 通用参数控件：支持后端 catalog 的全部参数类型（bool/select/int/float/str）。 */
+function ParamControl({ param, value, onChange }: {
+  param: Param
+  value: any
+  onChange: (v: any) => void
+}) {
+  if (param.type === "bool") {
+    return (
+      <label className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          className="h-4 w-4"
+          checked={Boolean(value)}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>{param.label}</span>
+      </label>
+    )
+  }
+  if (param.type === "select") {
+    return (
+      <div>
+        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <select
+          className="mt-1 block h-8 w-full rounded-md border bg-background px-2 text-xs"
+          value={String(value ?? param.default ?? "")}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          {(param.options || []).map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      </div>
+    )
+  }
+  if (param.type === "int" || param.type === "float") {
+    return (
+      <div>
+        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <Input
+          className="mt-1 h-8 w-28 text-xs"
+          type="number"
+          min={param.min}
+          max={param.max}
+          step={param.type === "int" ? (param.step ?? 1) : (param.step ?? 0.01)}
+          value={value ?? param.default ?? 0}
+          onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
+        />
+      </div>
+    )
+  }
+  return (
+    <div>
+      <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+      <Input
+        className="mt-1 h-8 w-40 text-xs"
+        type={param.sensitive ? "password" : "text"}
+        value={String(value ?? "")}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  )
+}
+
+/** 参数网格：由 catalog 动态渲染，禁止在页面里硬编码参数默认值。 */
+function ParamsGrid({ params, values, onChange }: {
+  params: Param[] | undefined
+  values: Record<string, any>
+  onChange: (next: Record<string, any>) => void
+}) {
+  if (!params || params.length === 0) return null
+  return (
+    <div className="flex flex-wrap items-end gap-3">
+      {params.map((p) => (
+        <ParamControl
+          key={p.key}
+          param={p}
+          value={values[p.key]}
+          onChange={(v) => onChange({ ...values, [p.key]: v })}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** 完整输出展示：保证后端返回的每个字段都能被看到。 */
+function JsonBlock({ value, title = "完整输出 JSON" }: { value: any; title?: string }) {
+  if (value == null) return null
+  return (
+    <details className="rounded-md bg-muted/30 p-2">
+      <summary className="cursor-pointer text-[11px] text-muted-foreground">{title}</summary>
+      <pre className="mt-1 max-h-72 overflow-auto font-mono text-[11px]">{JSON.stringify(value, null, 2)}</pre>
+    </details>
+  )
+}
 
 function sampleReturns(): number[][] {
   const out: number[][] = []
@@ -30,14 +143,17 @@ export default function Research() {
 
   // 稳健性
   const [returnsText, setReturnsText] = React.useState("")
-  const [trials, setTrials] = React.useState(4)
+  const [robustCfg, setRobustCfg] = React.useState<Record<string, any>>({})
   const [robust, setRobust] = React.useState<any>(null)
 
   // 市场与撮合
   const [markets, setMarkets] = React.useState<any[]>([])
+  const [validateCfg, setValidateCfg] = React.useState<Record<string, any>>({})
+  const [validateReport, setValidateReport] = React.useState<any>(null)
   const [execCfg, setExecCfg] = React.useState<Record<string, any>>({})
-  const [order, setOrder] = React.useState({ date: "", symbol: "ASSET", side: "buy", quantity: 100 })
+  const [orderCfg, setOrderCfg] = React.useState<Record<string, any>>({})
   const [simResult, setSimResult] = React.useState<any>(null)
+  const [calibCfg, setCalibCfg] = React.useState<Record<string, any>>({})
   const [tradesText, setTradesText] = React.useState(JSON.stringify([
     { participation: 0.02, slippage_bps: 2.4 },
     { participation: 0.05, slippage_bps: 3.9 },
@@ -50,11 +166,19 @@ export default function Research() {
   const [kbItems, setKbItems] = React.useState<any[]>([])
   const [kbStats, setKbStats] = React.useState<any>(null)
   const [kbQuery, setKbQuery] = React.useState("")
-  const [kbForm, setKbForm] = React.useState({ name: "", expression: "", category: "momentum", tags: "", description: "" })
+  const [kbCategory, setKbCategory] = React.useState("")
+  const [kbTag, setKbTag] = React.useState("")
+  const [kbCfg, setKbCfg] = React.useState<Record<string, any>>({})
+  const [kbForm, setKbForm] = React.useState({
+    name: "", expression: "", category: "momentum", tags: "", description: "", source: "manual", metrics: "{}",
+  })
+  const [editingId, setEditingId] = React.useState<string | null>(null)
+  const [poolPath, setPoolPath] = React.useState("")
   const [exportMd, setExportMd] = React.useState("")
 
   // 数据治理
   const [govFile, setGovFile] = React.useState("")
+  const [govCfg, setGovCfg] = React.useState<Record<string, any>>({})
   const [actionsText, setActionsText] = React.useState(JSON.stringify([
     { date: "2020-06-01", action_type: "split", ratio: 2.0 },
   ], null, 2))
@@ -66,34 +190,103 @@ export default function Research() {
   const [pitResult, setPitResult] = React.useState<any>(null)
 
   // 队列
+  const [queueCfg, setQueueCfg] = React.useState<Record<string, any>>({})
   const [queue, setQueue] = React.useState<any>(null)
+  const [jobDetail, setJobDetail] = React.useState<any>(null)
 
   const loadKnowledge = React.useCallback(async () => {
-    const d = await api.knowledgeList({ query: kbQuery || undefined })
+    const limit = kbCfg.limit ?? 200
+    const d = await api.knowledgeList({
+      query: kbQuery || undefined,
+      category: kbCategory || undefined,
+      tag: kbTag || undefined,
+      limit,
+    })
     setKbItems(d.items || [])
     setKbStats(d.stats || null)
-  }, [kbQuery])
+  }, [kbQuery, kbCategory, kbTag, kbCfg.limit])
 
   const loadQueue = React.useCallback(async () => {
-    const d = await api.queueStatus()
+    const d = await api.queueStatus(queueCfg.limit ?? 50)
     setQueue(d)
-  }, [])
+    if (jobDetail?.id) {
+      try {
+        const j = await api.queueJob(jobDetail.id)
+        setJobDetail(j.job)
+      } catch {
+        /* 任务可能已被清理 */
+      }
+    }
+  }, [queueCfg.limit, jobDetail?.id])
 
   React.useEffect(() => {
     api.catalog().then((c) => {
       setCatalog(c)
-      const p: Record<string, any> = {}
-      c.execution_params.forEach((x: any) => { p[x.key] = x.default })
-      setExecCfg(p)
+      setRobustCfg(initParams(c.robustness_params))
+      setExecCfg(initParams(c.execution_params))
+      setOrderCfg(initParams(c.order_params))
+      setCalibCfg(initParams(c.calibration_params))
+      setValidateCfg(initParams(c.market_validate_params))
+      setGovCfg(initParams(c.governance_params))
+      setKbCfg(initParams(c.knowledge_params))
+      setQueueCfg(initParams(c.queue_params))
+      const defaultSource = ((c.knowledge_params || []) as ParamDef[]).find((p: ParamDef) => p.key === "source")?.default
+      if (defaultSource) setKbForm((f) => ({ ...f, source: String(defaultSource) }))
     }).catch(() => {})
     api.markets().then((d) => setMarkets(d.items || [])).catch(() => {})
     loadKnowledge().catch(() => {})
     loadQueue().catch(() => {})
+    // 仅在挂载时初始化一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const run = async (fn: () => Promise<void>) => {
     setError("")
     try { await fn() } catch (e: any) { setError(e.message || String(e)) }
+  }
+
+  const robustPayload = () => {
+    const cfg = robustCfg
+    return {
+      returns: JSON.parse(returnsText),
+      n_trials: Number(cfg.n_trials ?? 1),
+      n_splits: Number(cfg.n_splits ?? 8),
+      annualization: Number(cfg.annualization ?? 252),
+      max_combinations: Number(cfg.max_combinations ?? 2000),
+    }
+  }
+
+  const buildOrder = () => {
+    const o: any = {
+      date: orderCfg.date || "",
+      symbol: orderCfg.symbol || "ASSET",
+      side: orderCfg.side || "buy",
+      order_type: orderCfg.order_type || "market",
+      quantity: Number(orderCfg.quantity ?? 100),
+    }
+    if (orderCfg.limit_price !== "" && orderCfg.limit_price != null) o.limit_price = Number(orderCfg.limit_price)
+    if (orderCfg.prev_close !== "" && orderCfg.prev_close != null) o.prev_close = Number(orderCfg.prev_close)
+    return o
+  }
+
+  const submitKnowledge = async () => {
+    const payload: any = {
+      name: kbForm.name,
+      expression: kbForm.expression,
+      category: kbForm.category,
+      tags: kbForm.tags,
+      description: kbForm.description,
+      source: kbForm.source,
+      metrics: JSON.parse(kbForm.metrics || "{}"),
+    }
+    if (editingId) {
+      await api.knowledgeUpdate(editingId, payload)
+      setEditingId(null)
+    } else {
+      await api.knowledgeAdd(payload)
+    }
+    setKbForm({ name: "", expression: "", category: kbForm.category, tags: "", description: "", source: kbForm.source, metrics: "{}" })
+    await loadKnowledge()
   }
 
   return (
@@ -124,16 +317,11 @@ export default function Research() {
                   value={returnsText}
                   onChange={(e) => setReturnsText(e.target.value)}
                 />
+                <ParamsGrid params={catalog?.robustness_params} values={robustCfg} onChange={setRobustCfg} />
                 <div className="flex flex-wrap items-end gap-3">
-                  <div>
-                    <Label className="text-xs">多重检验次数 n_trials</Label>
-                    <Input className="mt-1 h-8 w-28 text-xs" type="number" min={1} value={trials}
-                      onChange={(e) => setTrials(Number(e.target.value) || 1)} />
-                  </div>
                   <Button size="sm" onClick={() => setReturnsText(JSON.stringify(sampleReturns()))}>填入示例收益</Button>
                   <Button size="sm" disabled={!returnsText.trim()} onClick={() => run(async () => {
-                    const parsed = JSON.parse(returnsText)
-                    const d = await api.robustnessAnalyze({ returns: parsed, n_trials: trials })
+                    const d = await api.robustnessAnalyze(robustPayload())
                     setRobust(d.result)
                   })}><Play className="mr-1 h-4 w-4" />运行检验</Button>
                 </div>
@@ -157,6 +345,9 @@ export default function Research() {
                         </Badge>
                       </div>
                     </div>
+                    <div className="rounded-md bg-muted/40 p-3 font-mono text-[11px]">
+                      候选序列={robust.n_series}·最优序列={robust.best_series_index ?? "—"}
+                    </div>
                     {robust.pbo && (
                       <div className="rounded-md bg-muted/40 p-3 font-mono text-[11px]">
                         分块={robust.pbo.n_splits}·组合={robust.pbo.n_combinations}·退化斜率={robust.pbo.degradation_slope}·均值 IS/OOS Sharpe={robust.pbo.mean_is_sharpe}/{robust.pbo.mean_oos_sharpe}
@@ -165,6 +356,7 @@ export default function Research() {
                     <div className="rounded-md bg-muted/40 p-3 font-mono text-[11px]">
                       年化 Sharpe={robust.dsr?.sharpe}·期望最大 Sharpe={robust.dsr?.expected_max_sharpe}·haircut={robust.dsr?.haircut}·偏度={robust.dsr?.skew}·峰度={robust.dsr?.kurtosis}
                     </div>
+                    <JsonBlock value={robust} />
                   </div>
                 )}
               </CardContent>
@@ -174,106 +366,142 @@ export default function Research() {
 
         <TabsContent value="exec">
           <div className="grid gap-4 lg:grid-cols-12">
-            <Card className="lg:col-span-5">
+            <Card className="lg:col-span-12">
               <CardHeader>
                 <CardTitle className="text-base">多市场规则</CardTitle>
-                <CardDescription>交易单位、涨跌停、费用与结算制度决定撮合结果</CardDescription>
+                <CardDescription>交易单位、涨跌停、费用与结算制度决定撮合结果；可对已上传数据做市场规则校验</CardDescription>
               </CardHeader>
-              <CardContent>
-                <Table>
-                  <TableHeader><TableRow><TableHead>市场</TableHead><TableHead>币种</TableHead><TableHead>结算</TableHead><TableHead>最小单位</TableHead><TableHead>涨跌停</TableHead></TableRow></TableHeader>
-                  <TableBody>
-                    {markets.map((m) => (
-                      <TableRow key={m.code}>
-                        <TableCell className="text-xs font-medium">{m.name} ({m.code})</TableCell>
-                        <TableCell className="text-xs">{m.currency}</TableCell>
-                        <TableCell className="text-xs">{m.settlement}</TableCell>
-                        <TableCell className="text-xs">{m.lot_size}</TableCell>
-                        <TableCell className="text-xs">{m.price_limit_pct != null ? `${(m.price_limit_pct * 100).toFixed(0)}%` : "无"}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+              <CardContent className="space-y-3">
+                <div className="overflow-auto">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead>市场</TableHead><TableHead>币种</TableHead><TableHead>时区</TableHead>
+                      <TableHead>交易时段</TableHead><TableHead>结算</TableHead><TableHead>最小单位</TableHead>
+                      <TableHead>涨跌停</TableHead><TableHead>做空</TableHead><TableHead>佣金率</TableHead>
+                      <TableHead>最低佣金</TableHead><TableHead>印花税</TableHead><TableHead>过户费</TableHead>
+                      <TableHead>节假日</TableHead>
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {markets.map((m) => (
+                        <TableRow key={m.code}>
+                          <TableCell className="text-xs font-medium">{m.name} ({m.code})</TableCell>
+                          <TableCell className="text-xs">{m.currency}</TableCell>
+                          <TableCell className="text-xs">{m.timezone}</TableCell>
+                          <TableCell className="text-xs">{m.session}</TableCell>
+                          <TableCell className="text-xs">{m.settlement}</TableCell>
+                          <TableCell className="text-xs">{m.lot_size}</TableCell>
+                          <TableCell className="text-xs">{m.price_limit_pct != null ? `${(m.price_limit_pct * 100).toFixed(0)}%` : "无"}</TableCell>
+                          <TableCell className="text-xs">{m.short_sell ? "支持" : "不支持"}</TableCell>
+                          <TableCell className="text-xs">{m.commission_rate}</TableCell>
+                          <TableCell className="text-xs">{m.min_commission}</TableCell>
+                          <TableCell className="text-xs">{m.stamp_duty_rate}</TableCell>
+                          <TableCell className="text-xs">{m.transfer_fee_rate}</TableCell>
+                          <TableCell className="text-xs">{(m.holidays || []).join(", ") || "—"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                  <ParamsGrid params={catalog?.market_validate_params} values={validateCfg} onChange={setValidateCfg} />
+                  <Button size="sm" onClick={() => run(async () => {
+                    const d = await api.marketsValidate({ ...validateCfg, market: String(validateCfg.market || "CN") } as any)
+                    setValidateReport(d.report)
+                  })}><Play className="mr-1 h-4 w-4" />校验市场规则</Button>
+                </div>
+                {validateReport && <JsonBlock value={validateReport} title="市场校验报告" />}
               </CardContent>
             </Card>
+
             <Card className="lg:col-span-7">
               <CardHeader>
                 <CardTitle className="text-base">撮合模拟</CardTitle>
                 <CardDescription>市价/限价、部分成交、滑点、平方根冲击、佣金与印花税（默认用示例或已上传数据）</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                {catalog?.execution_params && (
-                  <div className="flex flex-wrap gap-3">
-                    {catalog.execution_params.filter((p) => p.type === "float" || p.type === "select").map((p) => (
-                      <div key={p.key}>
-                        <Label className="text-[11px]">{p.label}</Label>
-                        {p.type === "select" ? (
-                          <select className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs"
-                            value={String(execCfg[p.key] ?? p.default)}
-                            onChange={(e) => setExecCfg({ ...execCfg, [p.key]: e.target.value })}>
-                            {p.options?.map((o) => <option key={o} value={o}>{o}</option>)}
-                          </select>
-                        ) : (
-                          <Input className="mt-1 h-8 w-24 text-xs" type="number" step={p.step ?? 0.01}
-                            value={execCfg[p.key] ?? p.default}
-                            onChange={(e) => setExecCfg({ ...execCfg, [p.key]: Number(e.target.value) })} />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <div><Label className="text-[11px]">日期(空=首日)</Label><Input className="mt-1 h-8 text-xs" value={order.date} onChange={(e) => setOrder({ ...order, date: e.target.value })} /></div>
-                  <div><Label className="text-[11px]">方向</Label>
-                    <select className="mt-1 block h-8 w-full rounded-md border bg-background px-2 text-xs" value={order.side} onChange={(e) => setOrder({ ...order, side: e.target.value })}>
-                      <option value="buy">买入</option><option value="sell">卖出</option>
-                    </select></div>
-                  <div><Label className="text-[11px]">数量</Label><Input className="mt-1 h-8 text-xs" type="number" value={order.quantity} onChange={(e) => setOrder({ ...order, quantity: Number(e.target.value) })} /></div>
-                  <div className="flex items-end"><Button size="sm" onClick={() => run(async () => {
-                    const payload: any = { orders: order.date ? [order] : [], config: execCfg }
-                    if (calibResult) payload.impact_params = calibResult
-                    const d = await api.executionSimulate(payload)
-                    setSimResult(d.result)
-                  })}><Play className="mr-1 h-4 w-4" />模拟撮合</Button></div>
-                </div>
+                <ParamsGrid params={catalog?.execution_params} values={execCfg} onChange={setExecCfg} />
+                <ParamsGrid params={catalog?.order_params} values={orderCfg} onChange={setOrderCfg} />
+                <Button size="sm" onClick={() => run(async () => {
+                  const payload: any = { orders: orderCfg.date ? [buildOrder()] : [], config: execCfg }
+                  if (calibResult) payload.impact_params = calibResult
+                  const d = await api.executionSimulate(payload)
+                  setSimResult(d.result)
+                })}><Play className="mr-1 h-4 w-4" />模拟撮合</Button>
                 {simResult && (
                   <div className="space-y-2 rounded-md border p-3 text-[11px]">
                     <div className="flex flex-wrap gap-3">
+                      <span>市场 {simResult.market}（{simResult.currency}，{simResult.settlement}）</span>
                       <span>成交 {simResult.summary.n_fills}/{simResult.summary.n_orders}</span>
+                      <span>未成交 {simResult.summary.n_unfilled}</span>
+                      <span>成交量 {simResult.summary.filled_quantity}</span>
                       <span>成交额 {simResult.summary.notional}</span>
                       <span>费用 {simResult.summary.total_fees}</span>
                       <span>冲击成本 {simResult.summary.impact_cost}</span>
                       <span>滑点成本 {simResult.summary.slippage_cost}</span>
+                      <span>总成本 {simResult.summary.total_cost}</span>
                       <span>成交率 {(simResult.summary.fill_ratio * 100).toFixed(1)}%</span>
                     </div>
-                    <Table>
-                      <TableHeader><TableRow><TableHead>日期</TableHead><TableHead>方向</TableHead><TableHead>数量</TableHead><TableHead>成交价</TableHead><TableHead>参与率</TableHead><TableHead>冲击bps</TableHead></TableRow></TableHeader>
-                      <TableBody>{simResult.fills.map((f: any, i: number) => (
-                        <TableRow key={i}><TableCell>{f.date}</TableCell><TableCell>{f.side}</TableCell><TableCell>{f.quantity}</TableCell><TableCell>{f.price}</TableCell><TableCell>{f.participation}</TableCell><TableCell>{f.impact_bps}</TableCell></TableRow>
-                      ))}</TableBody>
-                    </Table>
+                    <div className="overflow-auto">
+                      <Table>
+                        <TableHeader><TableRow>
+                          <TableHead>日期</TableHead><TableHead>标的</TableHead><TableHead>方向</TableHead>
+                          <TableHead>数量</TableHead><TableHead>成交价</TableHead><TableHead>参考价</TableHead>
+                          <TableHead>参与率</TableHead><TableHead>冲击bps</TableHead><TableHead>成交额</TableHead>
+                          <TableHead>佣金</TableHead><TableHead>印花税</TableHead><TableHead>过户费</TableHead>
+                          <TableHead>总费用</TableHead><TableHead>冲击成本</TableHead><TableHead>滑点成本</TableHead>
+                        </TableRow></TableHeader>
+                        <TableBody>{simResult.fills.map((f: any, i: number) => (
+                          <TableRow key={i}>
+                            <TableCell>{f.date}</TableCell><TableCell>{f.symbol}</TableCell><TableCell>{f.side}</TableCell>
+                            <TableCell>{f.quantity}</TableCell><TableCell>{f.price}</TableCell><TableCell>{f.reference_price}</TableCell>
+                            <TableCell>{f.participation}</TableCell><TableCell>{f.impact_bps}</TableCell><TableCell>{f.notional}</TableCell>
+                            <TableCell>{f.fees?.commission}</TableCell><TableCell>{f.fees?.stamp_duty}</TableCell><TableCell>{f.fees?.transfer_fee}</TableCell>
+                            <TableCell>{f.fees?.total_fee}</TableCell><TableCell>{f.impact_cost}</TableCell><TableCell>{f.slippage_cost}</TableCell>
+                          </TableRow>
+                        ))}</TableBody>
+                      </Table>
+                    </div>
+                    {(simResult.unfilled || []).length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-muted-foreground">未成交委托：</div>
+                        <pre className="overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">{JSON.stringify(simResult.unfilled, null, 2)}</pre>
+                      </div>
+                    )}
+                    <JsonBlock value={simResult} title="撮合完整输出 JSON" />
                   </div>
                 )}
               </CardContent>
             </Card>
-            <Card className="lg:col-span-12">
+
+            <Card className="lg:col-span-5">
               <CardHeader>
                 <CardTitle className="text-base">市场冲击模型标定</CardTitle>
-                <CardDescription>输入成交明细 JSON（participation 与 slippage_bps），最小二乘拟合平方根冲击模型</CardDescription>
+                <CardDescription>输入成交明细 JSON，最小二乘拟合平方根冲击模型</CardDescription>
               </CardHeader>
-              <CardContent className="grid gap-3 md:grid-cols-2">
+              <CardContent className="space-y-3">
+                <ParamsGrid params={catalog?.calibration_params} values={calibCfg} onChange={setCalibCfg} />
                 <Textarea className="min-h-[120px] font-mono text-[11px]" value={tradesText} onChange={(e) => setTradesText(e.target.value)} />
-                <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
                   <Button size="sm" onClick={() => run(async () => {
-                    const d = await api.executionCalibrate({ trades: JSON.parse(tradesText) })
+                    const d = await api.executionCalibrate({ trades: JSON.parse(tradesText), ...calibCfg })
                     setCalibResult(d.result)
                   })}><Play className="mr-1 h-4 w-4" />标定模型</Button>
-                  {calibResult && (
-                    <div className="rounded-md bg-muted/40 p-3 font-mono text-[11px]">
-                      eta={calibResult.eta} gamma={calibResult.gamma} alpha={calibResult.alpha} R²={calibResult.r2} n={calibResult.n_obs}
-                    </div>
-                  )}
+                  <Button size="sm" variant="outline" disabled={!calibResult} onClick={() => setExecCfg({
+                    ...execCfg,
+                    impact_eta: calibResult.eta,
+                    impact_gamma: calibResult.gamma,
+                    impact_alpha: calibResult.alpha,
+                  })}><Save className="mr-1 h-4 w-4" />回填到撮合配置</Button>
                 </div>
+                {calibResult && (
+                  <div className="space-y-2">
+                    <div className="rounded-md bg-muted/40 p-3 font-mono text-[11px]">
+                      eta={calibResult.eta} gamma={calibResult.gamma} alpha={calibResult.alpha} R²={calibResult.r2} n={calibResult.n_obs}<br />
+                      参与率范围={JSON.stringify(calibResult.participation_range)} 平均滑点bps={calibResult.mean_slippage_bps}
+                    </div>
+                    <JsonBlock value={calibResult} title="标定完整输出 JSON" />
+                  </div>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -284,7 +512,7 @@ export default function Research() {
             <Card className="lg:col-span-5">
               <CardHeader>
                 <CardTitle className="text-base">新增因子条目</CardTitle>
-                <CardDescription>沉淀表达式、分类、标签与实测指标（共 {kbStats?.total ?? 0} 条）</CardDescription>
+                <CardDescription>沉淀表达式、分类、标签、来源与实测指标（共 {kbStats?.total ?? 0} 条）</CardDescription>
               </CardHeader>
               <CardContent className="space-y-2">
                 <Input className="h-8 text-xs" placeholder="因子名称" value={kbForm.name} onChange={(e) => setKbForm({ ...kbForm, name: e.target.value })} />
@@ -295,20 +523,59 @@ export default function Research() {
                   </select>
                   <Input className="h-8 flex-1 text-xs" placeholder="标签,逗号分隔" value={kbForm.tags} onChange={(e) => setKbForm({ ...kbForm, tags: e.target.value })} />
                 </div>
+                <div className="flex gap-2">
+                  <div className="flex-1">
+                    <Label className="text-[11px]">来源</Label>
+                    <select className="mt-1 block h-8 w-full rounded-md border bg-background px-2 text-xs" value={kbForm.source} onChange={(e) => setKbForm({ ...kbForm, source: e.target.value })}>
+                      {((catalog?.knowledge_params || []).find((p) => p.key === "source")?.options || ["manual"]).map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex-1">
+                    <Label className="text-[11px]">指标（JSON）</Label>
+                    <Input className="mt-1 h-8 text-xs" value={kbForm.metrics} onChange={(e) => setKbForm({ ...kbForm, metrics: e.target.value })} />
+                  </div>
+                </div>
                 <Input className="h-8 text-xs" placeholder="说明（可选）" value={kbForm.description} onChange={(e) => setKbForm({ ...kbForm, description: e.target.value })} />
-                <Button size="sm" onClick={() => run(async () => {
-                  await api.knowledgeAdd(kbForm)
-                  setKbForm({ name: "", expression: "", category: kbForm.category, tags: "", description: "" })
-                  await loadKnowledge()
-                })}>加入知识库</Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => run(submitKnowledge)}>{editingId ? "更新条目" : "加入知识库"}</Button>
+                  {editingId && (
+                    <Button size="sm" variant="outline" onClick={() => {
+                      setEditingId(null)
+                      setKbForm({ name: "", expression: "", category: kbForm.category, tags: "", description: "", source: kbForm.source, metrics: "{}" })
+                    }}>取消编辑</Button>
+                  )}
+                  <Input className="h-8 w-44 text-xs" placeholder="因子池文件名（out 目录）" value={poolPath} onChange={(e) => setPoolPath(e.target.value)} />
+                  <Button size="sm" variant="outline" onClick={() => run(async () => {
+                    await api.knowledgeImportPool({ path: poolPath })
+                    await loadKnowledge()
+                  })}>从因子池导入</Button>
+                </div>
               </CardContent>
             </Card>
             <Card className="lg:col-span-7">
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">因子列表</CardTitle>
-                <div className="flex items-center gap-2">
-                  <Input className="h-8 w-40 text-xs" placeholder="搜索名称/表达式/标签" value={kbQuery} onChange={(e) => setKbQuery(e.target.value)} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input className="h-8 w-36 text-xs" placeholder="搜索名称/表达式/标签" value={kbQuery} onChange={(e) => setKbQuery(e.target.value)} />
+                  <select className="h-8 rounded-md border bg-background px-2 text-xs" value={kbCategory} onChange={(e) => setKbCategory(e.target.value)}>
+                    <option value="">全部分类</option>
+                    {(catalog?.knowledge_categories || []).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
+                  </select>
+                  <Input className="h-8 w-24 text-xs" placeholder="标签过滤" value={kbTag} onChange={(e) => setKbTag(e.target.value)} />
+                  {(catalog?.knowledge_params || []).filter((p) => p.key === "limit").map((p) => (
+                    <div key={p.key} className="flex items-center gap-1">
+                      <span className="text-[11px] text-muted-foreground">{p.label}</span>
+                      <Input className="h-8 w-20 text-xs" type="number" value={kbCfg.limit ?? p.default}
+                        onChange={(e) => setKbCfg({ ...kbCfg, limit: Number(e.target.value) })} />
+                    </div>
+                  ))}
                   <Button variant="outline" size="sm" onClick={() => run(loadKnowledge)}><RefreshCw className="h-4 w-4" /></Button>
+                  <Button variant="outline" size="sm" onClick={() => run(async () => {
+                    const d = await api.knowledgeSearch({ query: kbQuery, category: kbCategory || undefined, tag: kbTag || undefined, limit: kbCfg.limit })
+                    setKbItems(d.items || [])
+                  })}><Search className="mr-1 h-4 w-4" />搜索</Button>
                   <Button variant="outline" size="sm" onClick={() => run(async () => {
                     const d = await api.knowledgeExport()
                     setExportMd(d.markdown || "")
@@ -316,25 +583,52 @@ export default function Research() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-2">
-                <Table>
-                  <TableHeader><TableRow><TableHead>名称</TableHead><TableHead>表达式</TableHead><TableHead>分类</TableHead><TableHead>标签</TableHead><TableHead /></TableRow></TableHeader>
-                  <TableBody>
-                    {kbItems.map((item) => (
-                      <TableRow key={item.id}>
-                        <TableCell className="text-xs">{item.name}</TableCell>
-                        <TableCell className="max-w-[220px] truncate font-mono text-[11px]">{item.expression}</TableCell>
-                        <TableCell><Badge variant="secondary">{item.category}</Badge></TableCell>
-                        <TableCell className="text-[11px]">{(item.tags || []).join(", ")}</TableCell>
-                        <TableCell>
-                          <Button variant="ghost" size="icon" onClick={() => run(async () => {
-                            await api.knowledgeDelete(item.id)
-                            await loadKnowledge()
-                          })}><Trash2 className="h-4 w-4" /></Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                {kbStats && (
+                  <div className="rounded-md bg-muted/40 p-2 text-[11px]">
+                    总数={kbStats.total}·累计使用={kbStats.total_usage}·分类分布={JSON.stringify(kbStats.by_category)}·高频标签={JSON.stringify(kbStats.top_tags)}
+                  </div>
+                )}
+                <div className="overflow-auto">
+                  <Table>
+                    <TableHeader><TableRow>
+                      <TableHead>名称</TableHead><TableHead>表达式</TableHead><TableHead>分类</TableHead>
+                      <TableHead>标签</TableHead><TableHead>来源</TableHead><TableHead>说明</TableHead>
+                      <TableHead>指标</TableHead><TableHead>使用次数</TableHead><TableHead>更新时间</TableHead><TableHead />
+                    </TableRow></TableHeader>
+                    <TableBody>
+                      {kbItems.map((item) => (
+                        <TableRow key={item.id}>
+                          <TableCell className="text-xs">{item.name}</TableCell>
+                          <TableCell className="max-w-[200px] truncate font-mono text-[11px]">{item.expression}</TableCell>
+                          <TableCell><Badge variant="secondary">{item.category}</Badge></TableCell>
+                          <TableCell className="text-[11px]">{(item.tags || []).join(", ")}</TableCell>
+                          <TableCell className="text-[11px]">{item.source}</TableCell>
+                          <TableCell className="max-w-[140px] truncate text-[11px]">{item.description}</TableCell>
+                          <TableCell className="max-w-[120px] truncate font-mono text-[11px]">{JSON.stringify(item.metrics || {})}</TableCell>
+                          <TableCell className="text-xs">{item.usage_count}</TableCell>
+                          <TableCell className="text-[11px]">{item.updated_at}</TableCell>
+                          <TableCell>
+                            <div className="flex gap-1">
+                              <Button variant="ghost" size="sm" onClick={() => {
+                                setEditingId(item.id)
+                                setKbForm({
+                                  name: item.name || "", expression: item.expression || "",
+                                  category: item.category || "other", tags: (item.tags || []).join(","),
+                                  description: item.description || "", source: item.source || "manual",
+                                  metrics: JSON.stringify(item.metrics || {}),
+                                })
+                              }}>编辑</Button>
+                              <Button variant="ghost" size="icon" onClick={() => run(async () => {
+                                await api.knowledgeDelete(item.id)
+                                await loadKnowledge()
+                              })}><Trash2 className="h-4 w-4" /></Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
                 {kbItems.length === 0 && <p className="text-xs text-muted-foreground">暂无条目，先在上方添加或从因子池导入。</p>}
                 {exportMd && <Textarea className="min-h-[140px] font-mono text-[11px]" readOnly value={exportMd} />}
               </CardContent>
@@ -354,13 +648,17 @@ export default function Research() {
                 <Input className="h-8 text-xs" placeholder="如 my_data.csv" value={govFile} onChange={(e) => setGovFile(e.target.value)} />
                 <Label className="text-xs">公司行为事件 JSON</Label>
                 <Textarea className="min-h-[100px] font-mono text-[11px]" value={actionsText} onChange={(e) => setActionsText(e.target.value)} />
+                <ParamsGrid params={catalog?.governance_params?.filter((p) => p.key !== "universe_adjustment")} values={govCfg} onChange={setGovCfg} />
                 <Button size="sm" onClick={() => run(async () => {
                   const d = await api.corporateActionsApply({
-                    filename: govFile, actions: JSON.parse(actionsText), method: "forward",
+                    filename: govFile,
+                    actions: JSON.parse(actionsText),
+                    method: govCfg.corporate_method || "forward",
+                    output: govCfg.output || "",
                   })
                   setGovResult(d)
                 })}>应用复权</Button>
-                {govResult && <pre className="overflow-auto rounded-md bg-muted/40 p-2 text-[11px]">{JSON.stringify(govResult, null, 2)}</pre>}
+                {govResult && <JsonBlock value={govResult} title="复权输出" />}
               </CardContent>
             </Card>
             <Card>
@@ -371,13 +669,27 @@ export default function Research() {
               <CardContent className="space-y-2">
                 <Label className="text-xs">历史股票池 JSON（symbol / list_date / delist_date）</Label>
                 <Textarea className="min-h-[100px] font-mono text-[11px]" value={universeText} onChange={(e) => setUniverseText(e.target.value)} />
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs">股票池复权方式</Label>
+                  <select className="h-8 rounded-md border bg-background px-2 text-xs"
+                    value={govCfg.universe_adjustment || "forward"}
+                    onChange={(e) => setGovCfg({ ...govCfg, universe_adjustment: e.target.value })}>
+                    {((catalog?.governance_params || []).find((p) => p.key === "universe_adjustment")?.options || ["forward", "backward"]).map((o) => (
+                      <option key={o} value={o}>{o}</option>
+                    ))}
+                  </select>
+                </div>
                 <Button size="sm" onClick={() => run(async () => {
                   const d = await api.universeApply({
-                    filename: govFile, universe: JSON.parse(universeText), actions: JSON.parse(actionsText), adjustment: "forward",
+                    filename: govFile,
+                    universe: JSON.parse(universeText),
+                    actions: JSON.parse(actionsText),
+                    adjustment: govCfg.universe_adjustment || "forward",
+                    output: govCfg.output || "",
                   })
                   setPitResult(d)
                 })}>应用股票池</Button>
-                {pitResult && <pre className="overflow-auto rounded-md bg-muted/40 p-2 text-[11px]">{JSON.stringify(pitResult, null, 2)}</pre>}
+                {pitResult && <JsonBlock value={pitResult} title="股票池输出与偏差报告" />}
               </CardContent>
             </Card>
           </div>
@@ -389,38 +701,73 @@ export default function Research() {
               <div>
                 <CardTitle className="text-base">异步任务队列</CardTitle>
                 <CardDescription>
-                  优先级队列 + 有界并发；当前排队 {queue?.stats?.queued ?? 0}，运行中 {queue?.stats?.running ?? 0}，总任务 {queue?.stats?.total ?? 0}
+                  优先级队列 + 有界并发；配置 workers={catalog?.queue_config?.max_workers} / max_size={catalog?.queue_config?.max_size} / types={(catalog?.queue_config?.types || []).join(",")}；
+                  队列状态 总任务 {queue?.stats?.total ?? 0}，排队 {queue?.stats?.queued ?? 0}，运行中 {queue?.stats?.running ?? 0}，上限 {queue?.stats?.max_size ?? "—"}，worker {queue?.stats?.workers ?? "—"}，状态计数 {JSON.stringify(queue?.stats?.counts || {})}，支持类型 {(queue?.stats?.types || []).join(",")}
                 </CardDescription>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => run(loadQueue)}><RefreshCw className="mr-1 h-4 w-4" />刷新</Button>
                 <Button size="sm" onClick={() => run(async () => {
-                  await api.queueSubmit({ job_type: "robustness", payload: { returns: sampleReturns(), n_trials: 4 }, priority: 1 })
+                  const jobType = queueCfg.job_type || "robustness"
+                  let payload: any = {}
+                  if (jobType === "robustness") {
+                    payload = {
+                      returns: sampleReturns(),
+                      n_trials: Number(robustCfg.n_trials ?? 1),
+                      n_splits: Number(robustCfg.n_splits ?? 8),
+                      annualization: Number(robustCfg.annualization ?? 252),
+                      max_combinations: Number(robustCfg.max_combinations ?? 2000),
+                    }
+                  }
+                  await api.queueSubmit({ job_type: jobType, payload, priority: Number(queueCfg.priority ?? 0) })
                   await loadQueue()
                 })}><Play className="mr-1 h-4 w-4" />提交异步稳健性任务</Button>
               </div>
             </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader><TableRow><TableHead>ID</TableHead><TableHead>类型</TableHead><TableHead>状态</TableHead><TableHead>优先级</TableHead><TableHead>创建时间</TableHead><TableHead /></TableRow></TableHeader>
-                <TableBody>
-                  {(queue?.jobs || []).map((j: any) => (
-                    <TableRow key={j.id}>
-                      <TableCell className="font-mono text-[11px]">{j.id}</TableCell>
-                      <TableCell className="text-xs">{j.type}</TableCell>
-                      <TableCell><Badge variant={j.status === "failed" ? "destructive" : "secondary"}>{j.status}</Badge></TableCell>
-                      <TableCell className="text-xs">{j.priority}</TableCell>
-                      <TableCell className="text-[11px]">{j.created_at}</TableCell>
-                      <TableCell>
-                        {["queued", "running"].includes(j.status) && (
-                          <Button variant="ghost" size="sm" onClick={() => run(async () => { await api.queueCancel(j.id); await loadQueue() })}>取消</Button>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            <CardContent className="space-y-3">
+              <ParamsGrid params={catalog?.queue_params} values={queueCfg} onChange={setQueueCfg} />
+              <div className="overflow-auto">
+                <Table>
+                  <TableHeader><TableRow>
+                    <TableHead>ID</TableHead><TableHead>类型</TableHead><TableHead>状态</TableHead>
+                    <TableHead>优先级</TableHead><TableHead>进度</TableHead><TableHead>取消请求</TableHead>
+                    <TableHead>创建时间</TableHead><TableHead>开始时间</TableHead><TableHead>结束时间</TableHead><TableHead />
+                  </TableRow></TableHeader>
+                  <TableBody>
+                    {(queue?.jobs || []).map((j: any) => (
+                      <TableRow key={j.id}>
+                        <TableCell className="font-mono text-[11px]">{j.id}</TableCell>
+                        <TableCell className="text-xs">{j.type}</TableCell>
+                        <TableCell><Badge variant={j.status === "failed" ? "destructive" : "secondary"}>{j.status}</Badge></TableCell>
+                        <TableCell className="text-xs">{j.priority}</TableCell>
+                        <TableCell className="text-xs">{j.progress}</TableCell>
+                        <TableCell className="text-xs">{j.cancel_requested ? "是" : "否"}</TableCell>
+                        <TableCell className="text-[11px]">{j.created_at}</TableCell>
+                        <TableCell className="text-[11px]">{j.started_at || "—"}</TableCell>
+                        <TableCell className="text-[11px]">{j.finished_at || "—"}</TableCell>
+                        <TableCell>
+                          <div className="flex gap-1">
+                            <Button variant="ghost" size="sm" onClick={() => run(async () => {
+                              const d = await api.queueJob(j.id)
+                              setJobDetail(d.job)
+                            })}>详情</Button>
+                            {["queued", "running"].includes(j.status) && (
+                              <Button variant="ghost" size="sm" onClick={() => run(async () => { await api.queueCancel(j.id); await loadQueue() })}>取消</Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
               {(queue?.jobs || []).length === 0 && <p className="text-xs text-muted-foreground">暂无队列任务。</p>}
+              {jobDetail && (
+                <div className="space-y-1 rounded-md border p-2">
+                  <div className="text-xs font-medium">任务 {jobDetail.id} 输出</div>
+                  <pre className="overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">{JSON.stringify(jobDetail, null, 2)}</pre>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>

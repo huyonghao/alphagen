@@ -19,6 +19,11 @@ vi.mock("@/lib/api", () => ({
     executionCalibrate: vi.fn(),
     corporateActionsApply: vi.fn(),
     universeApply: vi.fn(),
+    marketsValidate: vi.fn(),
+    knowledgeSearch: vi.fn(),
+    knowledgeUpdate: vi.fn(),
+    knowledgeImportPool: vi.fn(),
+    queueJob: vi.fn(),
   },
 }))
 
@@ -26,6 +31,42 @@ const mockCatalog = {
   execution_params: [
     { key: "market", label: "交易市场", type: "select", default: "CN", options: ["CN", "HK", "US"] },
     { key: "participation_rate", label: "最大参与率", type: "float", default: 0.1, step: 0.01 },
+    { key: "allow_partial", label: "允许部分成交", type: "bool", default: true },
+    { key: "impact_eta", label: "冲击系数 eta", type: "float", default: 0.0, step: 0.5 },
+  ],
+  order_params: [
+    { key: "symbol", label: "标的", type: "str", default: "ASSET" },
+    { key: "side", label: "方向", type: "select", default: "buy", options: ["buy", "sell"] },
+    { key: "order_type", label: "订单类型", type: "select", default: "market", options: ["market", "limit"] },
+    { key: "quantity", label: "数量", type: "float", default: 100 },
+  ],
+  calibration_params: [
+    { key: "participation_col", label: "参与率列名", type: "str", default: "participation" },
+    { key: "slippage_col", label: "滑点列名", type: "str", default: "slippage_bps" },
+  ],
+  robustness_params: [
+    { key: "annualization", label: "年化交易日", type: "int", default: 252 },
+    { key: "n_splits", label: "CSCV 分块数", type: "int", default: 8 },
+    { key: "n_trials", label: "多重检验次数", type: "int", default: 4 },
+    { key: "max_combinations", label: "CSCV 最大组合数", type: "int", default: 2000 },
+  ],
+  governance_params: [
+    { key: "corporate_method", label: "公司行为复权方式", type: "select", default: "forward", options: ["forward", "backward"] },
+    { key: "universe_adjustment", label: "股票池复权方式", type: "select", default: "forward", options: ["forward", "backward"] },
+    { key: "output", label: "输出文件名", type: "str", default: "" },
+  ],
+  knowledge_params: [
+    { key: "source", label: "来源", type: "select", default: "manual", options: ["manual", "pool"] },
+    { key: "limit", label: "列表上限", type: "int", default: 200 },
+  ],
+  queue_params: [
+    { key: "job_type", label: "任务类型", type: "select", default: "robustness", options: ["backtest", "robustness", "knowledge_export"] },
+    { key: "priority", label: "优先级", type: "int", default: 0 },
+    { key: "limit", label: "任务列表上限", type: "int", default: 50 },
+  ],
+  market_validate_params: [
+    { key: "market", label: "校验市场", type: "select", default: "CN", options: ["CN", "HK", "US"] },
+    { key: "data", label: "数据文件名", type: "str", default: "" },
   ],
   knowledge_categories: [{ key: "momentum", name: "动量趋势" }],
 }
@@ -60,11 +101,15 @@ describe("Research 页面", () => {
       },
     })
     render(<Research />)
+    await waitFor(() => expect(screen.getByText("多重检验次数")).toBeInTheDocument())
     fireEvent.click(screen.getByText("填入示例收益"))
     const textarea = document.querySelector("textarea") as HTMLTextAreaElement
     expect(textarea.value.length).toBeGreaterThan(10)
     fireEvent.click(screen.getByText("运行检验"))
     await waitFor(() => expect(api.robustnessAnalyze).toHaveBeenCalled())
+    expect(api.robustnessAnalyze).toHaveBeenCalledWith(expect.objectContaining({
+      n_trials: 4, n_splits: 8, annualization: 252, max_combinations: 2000,
+    }))
     await waitFor(() => expect(screen.getByText("0.42")).toBeInTheDocument())
     expect(screen.getByText("0.91")).toBeInTheDocument()
   })
@@ -100,8 +145,13 @@ describe("Research 页面", () => {
     fireEvent.mouseDown(screen.getByText("市场与撮合"))
     fireEvent.click(screen.getByText("市场与撮合"))
     await waitFor(() => expect(screen.getByText("撮合模拟")).toBeInTheDocument())
+    expect(screen.getByText("允许部分成交")).toBeInTheDocument()
+    expect(screen.getByText("冲击系数 eta")).toBeInTheDocument()
     fireEvent.click(screen.getByText("模拟撮合"))
     await waitFor(() => expect(api.executionSimulate).toHaveBeenCalled())
+    expect(api.executionSimulate).toHaveBeenCalledWith(expect.objectContaining({
+      config: expect.objectContaining({ allow_partial: true, impact_eta: 0, market: "CN" }),
+    }))
     await waitFor(() => expect(screen.getByText(/成交 1\/1/)).toBeInTheDocument())
   })
 })

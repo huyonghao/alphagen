@@ -21,6 +21,7 @@ from web.api.catalog import CATALOG
 REPO_ROOT = Path(__file__).resolve().parents[1]
 API_TS = REPO_ROOT / "web" / "frontend" / "src" / "lib" / "api.ts"
 MINING_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Mining.tsx"
+RESEARCH_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Research.tsx"
 
 
 def _api_paths() -> list[str]:
@@ -75,9 +76,12 @@ def test_all_param_types_renderable_by_frontend():
     """catalog 中用到的每种参数 type，前端 ParamControl 都必须有渲染分支。"""
     tsx = MINING_TSX.read_text(encoding="utf-8")
     used_types = {p["type"] for m in CATALOG["methods"] for p in m["params"]}
-    used_types |= {p["type"] for p in CATALOG["backtest_params"]}
-    used_types |= {p["type"] for p in CATALOG["data_gen_params"]}
-    used_types |= {p["type"] for p in CATALOG["evaluate_params"]}
+    for group in (
+        "backtest_params", "data_gen_params", "evaluate_params", "execution_params",
+        "order_params", "calibration_params", "robustness_params", "governance_params",
+        "knowledge_params", "queue_params", "market_validate_params",
+    ):
+        used_types |= {p["type"] for p in CATALOG[group]}
     # ParamControl：bool/select/datafile/int/float 显式分支，其余走 else(str)
     explicit = {"bool", "select", "datafile", "int", "float"}
     assert all(f'type === "{t}"' in tsx or t in {"str"} for t in used_types), (
@@ -85,6 +89,8 @@ def test_all_param_types_renderable_by_frontend():
     )
     # 兜底 else 分支确实存在（str/sensitive 走这里）
     assert "param.sensitive" in tsx, "缺少 str/sensitive 参数的兜底渲染分支"
+    research = RESEARCH_TSX.read_text(encoding="utf-8")
+    assert "param.sensitive" in research, "Research 页缺少 str/sensitive 参数的兜底渲染分支"
 
 
 def test_every_method_param_consumed_by_command():
@@ -146,3 +152,37 @@ def test_all_methods_declare_dual_mode():
         assert set(mode_param["options"]) == {"single", "cross"}, (
             f"{method['key']} 未同时支持 single/cross"
         )
+
+
+def test_research_page_renders_all_backend_param_groups():
+    """研究页必须由 catalog 动态渲染扩展能力的全部参数组，不得遗漏参数表面板。"""
+    tsx = RESEARCH_TSX.read_text(encoding="utf-8")
+    for group in (
+        "execution_params", "order_params", "calibration_params", "robustness_params",
+        "governance_params", "knowledge_params", "queue_params", "market_validate_params",
+    ):
+        assert f"catalog?.{group}" in tsx or f"c.{group}" in tsx, (
+            f"研究页未消费 catalog.{group}，后端参数未在前端展示"
+        )
+
+
+def test_backend_engine_variables_are_exposed_in_catalog():
+    """后端执行/稳健性引擎内部的参数变量都必须在 catalog 中暴露，禁止隐藏默认值。"""
+    from single_asset.execution import DEFAULT_EXECUTION_CONFIG
+    from single_asset.robustness import analyze_strategy_returns
+    import inspect
+
+    exec_keys = {p["key"] for p in CATALOG["execution_params"]}
+    hidden = sorted(set(DEFAULT_EXECUTION_CONFIG) - exec_keys)
+    assert hidden == [], f"撮合引擎参数未在 catalog 暴露: {hidden}"
+
+    order_keys = {p["key"] for p in CATALOG["order_params"]}
+    assert {"date", "symbol", "side", "order_type", "quantity", "limit_price", "prev_close"} <= order_keys
+
+    robust_keys = {p["key"] for p in CATALOG["robustness_params"]}
+    sig = inspect.signature(analyze_strategy_returns)
+    missing_robust = sorted(set(sig.parameters) - {"returns"} - robust_keys)
+    assert missing_robust == [], f"稳健性入口参数未在 catalog 暴露: {missing_robust}"
+
+    calib_keys = {p["key"] for p in CATALOG["calibration_params"]}
+    assert {"participation_col", "slippage_col"} <= calib_keys

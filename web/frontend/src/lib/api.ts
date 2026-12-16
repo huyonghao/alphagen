@@ -97,7 +97,7 @@ export const api = {
   compare: () => req("/api/methods/compare"),
 
   // 稳健性检验（PBO / Deflated Sharpe Ratio）
-  robustnessAnalyze: (payload: { returns: any; n_trials?: number; n_splits?: number; annualization?: number }) =>
+  robustnessAnalyze: (payload: { returns: any; n_trials?: number; n_splits?: number; annualization?: number; max_combinations?: number }) =>
     req("/api/robustness/analyze", { method: "POST", body: JSON.stringify(payload) }),
 
   // 多市场规则与校验
@@ -108,7 +108,7 @@ export const api = {
   // 撮合与市场冲击标定
   executionSimulate: (payload: Record<string, any>) =>
     req("/api/execution/simulate", { method: "POST", body: JSON.stringify(payload) }),
-  executionCalibrate: (payload: { trades: any[] }) =>
+  executionCalibrate: (payload: { trades: any[]; participation_col?: string; slippage_col?: string }) =>
     req("/api/execution/calibrate", { method: "POST", body: JSON.stringify(payload) }),
 
   // 公司行为与历史股票池（幸存者偏差校正）
@@ -164,7 +164,13 @@ export type Catalog = {
   expression_presets: { name: string; expr: string }[]
   markets: MarketDef[]
   execution_params: ParamDef[]
+  order_params: ParamDef[]
+  calibration_params: ParamDef[]
   robustness_params: ParamDef[]
+  governance_params: ParamDef[]
+  knowledge_params: ParamDef[]
+  queue_params: ParamDef[]
+  market_validate_params: ParamDef[]
   knowledge_categories: { key: string; name: string }[]
   queue_config: { max_workers: number; max_size: number; types: string[] }
   project: Record<string, string>

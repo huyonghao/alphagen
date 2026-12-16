@@ -184,6 +184,7 @@ class RobustnessRequest(BaseModel):
     n_trials: int | None = Field(default=None, ge=1, le=100000)
     n_splits: int = Field(default=8, ge=4, le=16)
     annualization: int = Field(default=252, ge=52, le=365)
+    max_combinations: int = Field(default=2000, ge=1, le=100000)
 
 
 class MarketValidateRequest(BaseModel):
@@ -201,6 +202,8 @@ class ExecutionSimulateRequest(BaseModel):
 
 class ImpactCalibrateRequest(BaseModel):
     trades: List[Dict[str, Any]]
+    participation_col: str = "participation"
+    slippage_col: str = "slippage_bps"
 
 
 class CorporateActionApplyRequest(BaseModel):
@@ -1742,6 +1745,7 @@ def robustness_analyze(req: RobustnessRequest):
             n_trials=req.n_trials,
             annualization=req.annualization,
             n_splits=req.n_splits,
+            max_combinations=req.max_combinations,
         )
         return {"ok": True, "result": result}
     except ValueError as ex:
@@ -1777,7 +1781,11 @@ def execution_calibrate(req: ImpactCalibrateRequest):
     import pandas as pd
     from single_asset.execution import calibrate_market_impact
     try:
-        result = calibrate_market_impact(pd.DataFrame(req.trades))
+        result = calibrate_market_impact(
+            pd.DataFrame(req.trades),
+            participation_col=req.participation_col,
+            slippage_col=req.slippage_col,
+        )
         return {"ok": True, "result": result}
     except ValueError as ex:
         raise HTTPException(400, str(ex))
@@ -1976,6 +1984,7 @@ def _queue_robustness_handler(payload: Dict[str, Any]):
         n_trials=payload.get("n_trials"),
         annualization=int(payload.get("annualization", 252)),
         n_splits=int(payload.get("n_splits", 8)),
+        max_combinations=int(payload.get("max_combinations", 2000)),
     )}
 
 
