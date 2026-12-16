@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { api } from "@/lib/api"
-import { cn, pnlColorClass, isPageVisible, tradingDayLabel } from "@/lib/utils"
+import { cn, pnlColorClass, isPageVisible, tradingDayLabel, formatIC } from "@/lib/utils"
 import { RefreshCw } from "lucide-react"
 
 const STATUS_MAP: Record<string, { label: string; variant: any }> = {
@@ -328,7 +328,7 @@ function CompareMini() {
                 <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eee" />
                 <XAxis type="number" tick={{ fontSize: 11 }} />
                 <YAxis type="category" dataKey="method" tick={{ fontSize: 10 }} width={92} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [v, "RankIC（实测）"]} />
+                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [formatIC(v), "RankIC（实测）"]} />
                 <Bar dataKey="rank_ic" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
                   {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
                 </Bar>

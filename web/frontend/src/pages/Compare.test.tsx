@@ -23,7 +23,9 @@ describe("Compare 页面", () => {
     render(<Compare />)
     await waitFor(() => expect(screen.getByText("对比说明")).toBeInTheDocument())
     expect(screen.getByText("RankIC")).toBeInTheDocument()
-    expect(screen.getByText("0.16")).toBeInTheDocument()
+    // IC/RankIC 统一 4 位小数，不泄露浮点长尾
+    expect(screen.getByText("0.1600")).toBeInTheDocument()
+    expect(screen.getByText("0.1300")).toBeInTheDocument()
     expect(screen.getByText("完整对比输出")).toBeInTheDocument()
   })
 
@@ -46,6 +48,28 @@ describe("Compare 页面", () => {
     ]
     const tags = returnChartMethods(items).map((d) => d.tag)
     expect(tags).toEqual(["single_asset", "gp"])
+  })
+
+  it("仅有收益无 IC 时，IC 图单独显示空状态而非空坐标轴", async () => {
+    ;(api.compare as any).mockResolvedValue({
+      note: "部分产物",
+      items: [
+        { method: "RL", tag: "single_asset", category: "mining", ic: null, rank_ic: null, total_return: 0.23, max_drawdown: -0.09, has_real_data: true, speed: "中", single_asset: true, cross_section: true, is_baseline: false, color: "#2563eb" },
+      ],
+    })
+    render(<Compare />)
+    await waitFor(() => expect(screen.getByText("暂无 IC 实测数据")).toBeInTheDocument())
+  })
+
+  it("仅有 IC 无收益时，收益图单独显示空状态而非空坐标轴", async () => {
+    ;(api.compare as any).mockResolvedValue({
+      note: "部分产物",
+      items: [
+        { method: "RL", tag: "single_asset", category: "mining", ic: 0.13, rank_ic: 0.16, total_return: null, max_drawdown: null, has_real_data: true, speed: "中", single_asset: true, cross_section: true, is_baseline: false, color: "#2563eb" },
+      ],
+    })
+    render(<Compare />)
+    await waitFor(() => expect(screen.getByText("暂无收益实测数据")).toBeInTheDocument())
   })
 
   it("无任何真实产物时展示空状态，不填充示意数据", async () => {

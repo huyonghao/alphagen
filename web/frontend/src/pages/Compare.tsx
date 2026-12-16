@@ -8,7 +8,7 @@ import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { toast } from "@/components/Toast"
 import { JsonBlock } from "@/components/ParamControls"
-import { pnlColorClass, pnlColorHex } from "@/lib/utils"
+import { pnlColorClass, pnlColorHex, formatIC } from "@/lib/utils"
 
 /**
  * 图表纳入口径（纯函数，供组件与测试共用）：
@@ -76,24 +76,32 @@ export default function Compare() {
               <CardDescription>取自真实训练产物的样本外指标；未运行的方法不显示。Naive 恒定信号无 IC，未纳入</CardDescription>
             </CardHeader>
             <CardContent className="pl-2">
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ left: 8, right: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                    <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
-                    <YAxis tick={{ fontSize: 10 }} />
-                    <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    {lgbm && typeof lgbm.ic === "number" && <ReferenceLine y={lgbm.ic} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线（实测）", position: "right", fill: "#c2410c", fontSize: 9 }} />}
-                    <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                      {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
-                    </Bar>
-                    <Bar dataKey="rank_ic" name="RankIC" radius={[4, 4, 0, 0]} fillOpacity={0.5} isAnimationActive={false}>
-                      {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {chartData.length === 0 ? (
+                <div className="flex h-[300px] flex-col items-center justify-center gap-2 text-center">
+                  <Info className="h-8 w-8 text-muted-foreground" />
+                  <p className="text-sm font-medium">暂无 IC 实测数据</p>
+                  <p className="max-w-[240px] text-xs text-muted-foreground">已运行的方法未落盘 IC / RankIC，运行挖掘后自动显示</p>
+                </div>
+              ) : (
+                <div className="h-[300px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={chartData} margin={{ left: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                      <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
+                      <YAxis tick={{ fontSize: 10 }} />
+                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => formatIC(v)} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      {lgbm && typeof lgbm.ic === "number" && <ReferenceLine y={lgbm.ic} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线（实测）", position: "right", fill: "#c2410c", fontSize: 9 }} />}
+                      <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                        {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
+                      </Bar>
+                      <Bar dataKey="rank_ic" name="RankIC" radius={[4, 4, 0, 0]} fillOpacity={0.5} isAnimationActive={false}>
+                        {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -103,23 +111,31 @@ export default function Compare() {
               <CardDescription>样本外净值口径，与回测页一致；涨红跌绿。仅显示有真实产物的方法</CardDescription>
             </CardHeader>
             <CardContent className="pl-2">
-              <div className="h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={returnData} margin={{ left: 8, right: 8 }}>
-                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                    <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
-                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
-                    <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                      {returnData.map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
-                    </Bar>
-                    <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
-                      {returnData.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
+              {returnData.length === 0 ? (
+                <div className="flex h-[300px] flex-col items-center justify-center gap-2 text-center">
+                  <Info className="h-8 w-8 text-muted-foreground" />
+                  <p className="text-sm font-medium">暂无收益实测数据</p>
+                  <p className="max-w-[240px] text-xs text-muted-foreground">已运行的方法未落盘净值指标，运行回测后自动显示</p>
+                </div>
+              ) : (
+                <div className="h-[300px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={returnData} margin={{ left: 8, right: 8 }}>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                      <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
+                      <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
+                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                        {returnData.map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
+                      </Bar>
+                      <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
+                        {returnData.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -150,8 +166,8 @@ export default function Compare() {
                   <TableCell><Badge variant={d.speed === "快" ? "success" : d.speed === "慢" ? "warning" : "info"} className="text-[10px]"><Clock className="mr-1 h-3 w-3" />{d.speed}</Badge></TableCell>
                   <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                   <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
-                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.rank_ic}</TableCell>
+                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : formatIC(d.ic)}</TableCell>
+                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : formatIC(d.rank_ic)}</TableCell>
                   <TableCell className={`text-right font-mono text-xs ${pnlColorClass(d.total_return)}`}>{d.total_return !== undefined ? `${(d.total_return * 100).toFixed(1)}%` : "—"}</TableCell>
                   <TableCell className="text-right font-mono text-xs">{d.max_drawdown !== undefined ? `${(d.max_drawdown * 100).toFixed(1)}%` : "—"}</TableCell>
                 </TableRow>

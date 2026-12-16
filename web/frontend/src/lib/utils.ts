@@ -29,3 +29,10 @@ export const pnlColorHex = (value: number | null | undefined): string =>
 export const tradingDayLabel = (value: any): string =>
   `第 ${Number(value) + 1} 个交易日`
 
+/**
+ * IC / RankIC 展示精度：固定 4 位小数。IC 是 0.0x 量级，4 位足够且与后端落盘精度对齐，
+ * 避免 TableCell/Tooltip 直接渲染浮点长尾（如 0.14319999999999998）。缺失值显示「—」，与全站空值口径一致。
+ */
+export const formatIC = (value: number | null | undefined): string =>
+  typeof value === "number" && Number.isFinite(value) ? value.toFixed(4) : "—"
+

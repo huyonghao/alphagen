@@ -3,7 +3,7 @@
  * 避免各页面内联各写一套而漂移（曾出现 Backtest 正绿负红与全站相反）。
  */
 import { describe, it, expect } from "vitest"
-import { pnlColorClass, pnlColorHex, isPageVisible, tradingDayLabel } from "./utils"
+import { pnlColorClass, pnlColorHex, isPageVisible, tradingDayLabel, formatIC } from "./utils"
 
 describe("A 股涨红跌绿配色", () => {
   it("class：正收益红、负收益绿", () => {
@@ -30,6 +30,20 @@ describe("时序图横轴标签", () => {
   it("把 0 基索引转为 1 基的「第 N 个交易日」", () => {
     expect(tradingDayLabel(0)).toBe("第 1 个交易日")
     expect(tradingDayLabel(49)).toBe("第 50 个交易日")
+  })
+})
+
+describe("IC 展示精度", () => {
+  it("截断浮点长尾为 4 位小数", () => {
+    expect(formatIC(0.14319999999999998)).toBe("0.1432")
+    expect(formatIC(0.13)).toBe("0.1300")
+    expect(formatIC(-0.0456)).toBe("-0.0456")
+  })
+
+  it("缺失或非数值显示占位符，不渲染 NaN", () => {
+    expect(formatIC(null)).toBe("—")
+    expect(formatIC(undefined)).toBe("—")
+    expect(formatIC(NaN)).toBe("—")
   })
 })
 
