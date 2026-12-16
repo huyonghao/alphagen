@@ -248,6 +248,7 @@ export default function Mining() {
                   )}
                 </div>
                 <LogViewer detail={taskDetail} />
+                <TaskOutput detail={taskDetail} />
               </div>
             )}
             {tasks.length === 0 && !activeTask && (
@@ -452,6 +453,57 @@ function ParamControl({ param, value, files, onChange }: { param: ParamDef; valu
       {label}
       {control}
       {help}
+    </div>
+  )
+}
+
+
+/** 任务全量输出：展示后端任务字典中的元数据、参数、错误与 [RESULT_JSON] 解析结果。 */
+export function TaskOutput({ detail }: { detail: any }) {
+  if (!detail) return null
+  const meta: [string, any][] = [
+    ["任务 ID", detail.id],
+    ["方法", detail.method],
+    ["状态", detail.status],
+    ["退出码", detail.returncode ?? "—"],
+    ["错误", detail.error || "—"],
+    ["结果解析错误", detail.result_parse_error || "—"],
+    ["创建时间", detail.created_at || "—"],
+    ["开始时间", detail.started_at || "—"],
+    ["结束时间", detail.finished_at || "—"],
+    ["超时标记", detail.timed_out ? `是（${detail.timeout_seconds ?? "?"}s）` : "否"],
+    ["日志截断", detail.log_truncated ? "是" : "否"],
+    ["日志字节数", detail.log_bytes ?? "—"],
+  ]
+  const result = detail.result
+  return (
+    <div className="mt-3 space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {meta.map(([label, value]) => (
+          <div key={label} className="rounded border bg-muted/30 px-2 py-1 text-[10px]">
+            <span className="text-muted-foreground">{label}：</span>
+            <span className="font-mono break-all">{String(value ?? "—")}</span>
+          </div>
+        ))}
+      </div>
+      {result && (
+        <div className="rounded-md border p-2">
+          <div className="mb-1 text-[11px] font-medium">任务结果（[RESULT_JSON]）</div>
+          <div className="grid gap-1 sm:grid-cols-3">
+            {Object.entries(result).filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v)).map(([k, v]) => (
+              <div key={k} className="rounded bg-muted/40 px-2 py-1 text-[10px]">
+                <span className="text-muted-foreground">{k}：</span>
+                <span className="font-mono break-all">{String(v)}</span>
+              </div>
+            ))}
+          </div>
+          <pre className="mt-2 max-h-64 overflow-auto rounded bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
+        </div>
+      )}
+      <details className="rounded-md bg-muted/30 p-2">
+        <summary className="cursor-pointer text-[11px] text-muted-foreground">任务完整输出 JSON</summary>
+        <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(detail, null, 2)}</pre>
+      </details>
     </div>
   )
 }

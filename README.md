@@ -34,7 +34,7 @@
 | 看板 | React + FastAPI 九页面，由 catalog 动态渲染，参数零硬编码 |
 | 性能 | 坐标下降权重求解、纯 torch 秩次、求值缓存、滚动向量化等（实测见 ARCHIVE 第 17 章） |
 | 依赖 | Python 3.15 + 最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），已移除冒牌 qlib |
-| 测试 | 后端 385 项 pytest + 前端 61 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 389 项 pytest + 前端 65 项 vitest，前后端全覆盖契约守护 |
 
 ## 2. 快速开始
 
@@ -168,6 +168,7 @@ web\start.bat                # Windows 双击即可
 - **基准**：`POST /api/backtest/run` 返回净值曲线、`logs` 与 `trace`；回测页「基准净值」即 Naive 基线。历史产物缺少 `trade_metrics` 时显示「—」，不做编造。
 - **参数真相源**：`web/api/catalog.py` 是参数、算子、特征与预设的结构化真相源，前端据此动态渲染表单；用户参数、密钥与常量由前端维护并随请求传入，后端不通过环境变量读取用户参数、不留隐藏默认值。
 - **设计总纲（最高优先级）**：后端**所有参数、变量与输出**必须在前端展示与维护——请求字段、算法开关、默认值、枚举、引擎内部配置、响应每个字段都要有可见、可调、可消费的前端入口；关键结果附完整 JSON 视图兜底，前端可回填/编辑/取消/刷新形成闭环。守护测试见 `tests/test_coverage_contract.py`。
+- **各页面输出与参数覆盖**：挖掘页捕获并展示子进程 `[RESULT_JSON]` 完整结果与任务全量字段；表达式实验室的评价参数（预测周期/IC 周期/回看天数/评价截止日）由 `catalog.evaluate_params` 动态渲染并附完整输出 JSON；因子池页展示 `trade_metrics` 全部指标；数据页完整展示校验报告全部统计项；设置页展示系统状态全量字段。
 - **全局配置**：`GET/POST /api/config`、`POST /api/config/reset`。
 
 ## 9. 依赖
@@ -188,8 +189,8 @@ web\start.bat                # Windows 双击即可
 ## 10. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 385 项
-cd web/frontend && pnpm test               # 前端 61 项（vitest）
+python -m pytest tests/ -q                 # 后端 389 项
+cd web/frontend && pnpm test               # 前端 65 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```
 

@@ -386,7 +386,7 @@ export function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport 
           {!hasIssues && <p className="text-emerald-700">数据符合挖掘要求，无问题。</p>}
           {rep.stats && Object.keys(rep.stats).length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5 border-t pt-2">
-              {Object.entries(rep.stats).slice(0, 8).map(([k, v]) => (
+              {Object.entries(rep.stats).map(([k, v]) => (
                 <span key={k} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{k}={String(v)}</span>
               ))}
             </div>
@@ -421,6 +421,10 @@ export function ValidationCard({ name, report }: { name: string; report: Validat
         </div>
         <ModeBlock title="单标的口径（时序 IC）" rep={report.single} bad={false} />
         <ModeBlock title="横截面口径（long 面板 IC）" rep={report.cross} bad={false} />
+        <details className="rounded-md bg-muted/30 p-2">
+          <summary className="cursor-pointer text-[11px] text-muted-foreground">校验报告完整输出 JSON</summary>
+          <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(report, null, 2)}</pre>
+        </details>
       </CardContent>
     </Card>
   )

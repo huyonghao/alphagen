@@ -637,3 +637,25 @@ def test_experiments_list_detail_and_path_guard(tmp_path, monkeypatch):
     # 越界路径拒绝
     assert client.get("/api/experiments/detail", params={"path": "../../etc/passwd"}).status_code == 400
     assert client.get("/api/experiments/detail", params={"path": "missing.json"}).status_code == 404
+
+
+def test_train_result_json_line_is_captured():
+    from web.api.main import _parse_result_json_line
+    from web.api import main as M
+
+    line = "[RESULT_JSON] {\"best_ic\": 0.123, \"pool\": [\"Close\"]}\n"
+    parsed = _parse_result_json_line(line)
+    assert parsed == {"best_ic": 0.123, "pool": ["Close"]}
+    assert _parse_result_json_line("普通日志行") is None
+    assert _parse_result_json_line("[RESULT_JSON] not-json") is None
+    # 训练任务循环必须把解析结果写回 task["result"]
+    import inspect
+    src = inspect.getsource(M._run_task)
+    assert "_parse_result_json_line" in src
+    # train/status 原样返回任务全量字段（含 result）
+    task = {"id": "t_fake", "status": "done", "result": {"best_ic": 0.1}, "log": []}
+    M.TASKS["t_fake"] = task
+    try:
+        assert M.train_status("t_fake")["result"] == {"best_ic": 0.1}
+    finally:
+        M.TASKS.pop("t_fake", None)

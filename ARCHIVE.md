@@ -849,3 +849,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **实验追踪**：新增 `GET /api/experiments` 与 `GET /api/experiments/detail`（路径严格限制在 out 目录内），暴露训练产出的 `experiment.json` 全部字段；研究页新增「实验追踪」标签页（catalog.experiment_params 驱动筛选、列表、详情 JSON）。
 - **队列稳健性 payload**：研究页提交异步稳健性任务时优先使用用户输入的收益序列，空时才回退示例收益。
 - **测试**：新增市场规则校验/持久化/费用联动测试、回测 market 成本模型测试、实验查询与路径穿越防护测试；契约测试新增 market_rule_fields 完整覆盖市场规则字段、前端消费 market_rule_fields 与 experiment_params；前端新增市场规则编辑与实验追踪测试。
+
+
+### 18.4 训练结果捕获、表达式参数目录化与各页全量输出
+
+- **训练结果落回任务**：`_run_task` 解析子进程 stdout 中的 `[RESULT_JSON]` 写入 `task["result"]`（非法 JSON 记录 `result_parse_error`），`/api/train/status` 返回全量任务字段；挖掘页新增 `TaskOutput` 展示任务元数据、错误、结果摘要与完整 JSON。
+- **表达式实验室参数目录化**：`catalog.evaluate_params` 补齐 `target_horizon`、`ic_period`、`max_backtrack_days`、`train_end`，前端取消硬编码输入改为动态渲染并透传；结果区新增「评估完整输出」JSON 与错误详情（含 trace）。
+- **因子池/数据/设置输出补齐**：因子池页新增交易指标卡片（总收益/年化/夏普/最大回撤）与完整输出 JSON；数据页统计项不再截断为 8 项，并附完整报告 JSON；设置页展示仓库根目录与产物统计、完整系统状态 JSON。
+- **测试**：新增训练结果解析与状态返回测试、契约测试（EvaluateRequest 字段全部被 evaluate_params 覆盖、表达式页消费、各页完整输出关键字与不截断）；前端新增 Expression/Pool/Mining 测试并更新 Data 测试。

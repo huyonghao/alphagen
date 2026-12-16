@@ -100,6 +100,32 @@ export default function Pool() {
         </Card>
 
         <div className="space-y-4 lg:col-span-9">
+          {detail?.trade_metrics && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">交易指标</CardTitle>
+                <CardDescription>与回测页同口径的样本外收益风险指标（后端 trade_metrics 全部字段）</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid gap-2 sm:grid-cols-4">
+                  {([
+                    ["总收益率", detail.trade_metrics.total_return, true],
+                    ["年化收益率", detail.trade_metrics.annual_return, true],
+                    ["夏普比率", detail.trade_metrics.sharpe, false],
+                    ["最大回撤", detail.trade_metrics.max_drawdown, true],
+                  ] as [string, any, boolean][]).map(([label, value, pct]) => (
+                    <div key={label} className="rounded-md border p-2">
+                      <div className="text-[10px] text-muted-foreground">{label}</div>
+                      <div className={`mt-0.5 font-mono text-sm ${pnlColorClass(value)}`}>
+                        {value === undefined || value === null ? "—" : pct ? `${(value * 100).toFixed(2)}%` : value}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{detail?.method === "naive" ? "买入持有指标" : detail?.kind === "baseline" ? "基线特征重要性" : "因子明细"}</CardTitle>
@@ -154,6 +180,19 @@ export default function Pool() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">因子池完整输出</CardTitle>
+              <CardDescription>后端 pool/detail 返回的全部字段（含方法、口径说明与指标）</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <details>
+                <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
+                <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(detail, null, 2)}</pre>
+              </details>
             </CardContent>
           </Card>
         </div>

@@ -15,7 +15,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
-import { api, type Catalog } from "@/lib/api"
+import { api, type Catalog, type ParamDef } from "@/lib/api"
 
 const OP_COLORS: Record<string, string> = {
   unary: "#7c3aed", binary: "#2563eb", rolling: "#0891b2", pair_rolling: "#ea580c",
@@ -27,10 +27,7 @@ const OP_LABELS: Record<string, string> = {
 export default function Expression() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
-  const [horizon, setHorizon] = React.useState(5)
-  const [icPeriod, setIcPeriod] = React.useState(20)
-  const [backtrack, setBacktrack] = React.useState(60)
-  const [trainEnd, setTrainEnd] = React.useState("")
+  const [evalCfg, setEvalCfg] = React.useState<Record<string, any>>({})
   const [dataFile, setDataFile] = React.useState("")
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [parseState, setParseState] = React.useState<{ ok: boolean; msg: string } | null>(null)
@@ -39,7 +36,12 @@ export default function Expression() {
   const [copied, setCopied] = React.useState(false)
 
   React.useEffect(() => {
-    api.catalog().then(setCatalog).catch(() => {})
+    api.catalog().then((c) => {
+      setCatalog(c)
+      const cfg: Record<string, any> = {}
+      ;(c.evaluate_params || []).forEach((p: ParamDef) => { cfg[p.key] = p.default })
+      setEvalCfg(cfg)
+    }).catch(() => {})
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
 
@@ -58,7 +60,14 @@ export default function Expression() {
       const v = await api.parse(expr)
       setParseState({ ok: v.ok, msg: v.ok ? `合法：${v.expression}` : v.error })
       if (!v.ok) return
-      const r = await api.evaluate({ expression: expr, data: dataFile, target_horizon: horizon, ic_period: icPeriod, max_backtrack_days: backtrack, train_end: trainEnd })
+      const r = await api.evaluate({
+        expression: expr,
+        data: dataFile,
+        target_horizon: Number(evalCfg.target_horizon ?? 5),
+        ic_period: Number(evalCfg.ic_period ?? 20),
+        max_backtrack_days: Number(evalCfg.max_backtrack_days ?? 60),
+        train_end: String(evalCfg.train_end ?? ""),
+      })
       setResult(r)
     } finally {
       setEvaluating(false)
@@ -164,22 +173,26 @@ export default function Expression() {
               placeholder="例如：Sub(Div(Ref($close,20),$close),1)"
             />
             <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 p-2.5">
-              <div className="flex items-center gap-2">
-                <Label className="text-xs whitespace-nowrap">预测周期 h</Label>
-                <Input type="number" className="h-8 w-16 text-xs" value={horizon} min={1} max={60} onChange={(e) => setHorizon(parseInt(e.target.value) || 5)} />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs whitespace-nowrap">IC 周期</Label>
-                <Input type="number" className="h-8 w-16 text-xs" value={icPeriod} min={1} max={120} onChange={(e) => setIcPeriod(parseInt(e.target.value) || 20)} />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs whitespace-nowrap">回看天数</Label>
-                <Input type="number" className="h-8 w-16 text-xs" value={backtrack} min={20} max={120} onChange={(e) => setBacktrack(parseInt(e.target.value) || 60)} />
-              </div>
-              <div className="flex items-center gap-2">
-                <Label className="text-xs whitespace-nowrap">评价截止日</Label>
-                <Input className="h-8 w-28 text-xs" placeholder="全区间" value={trainEnd} onChange={(e) => setTrainEnd(e.target.value)} />
-              </div>
+              {(catalog?.evaluate_params || []).map((p) => (
+                <div key={p.key} className="flex items-center gap-2" title={p.desc}>
+                  <Label className="text-xs whitespace-nowrap">{p.label}</Label>
+                  <Input
+                    type={p.type === "int" || p.type === "float" ? "number" : "text"}
+                    className="h-8 w-28 text-xs"
+                    min={p.min}
+                    max={p.max}
+                    step={p.step}
+                    placeholder={p.type === "str" ? "全区间" : undefined}
+                    value={evalCfg[p.key] ?? p.default ?? ""}
+                    onChange={(e) => setEvalCfg({
+                      ...evalCfg,
+                      [p.key]: p.type === "int" ? (e.target.value === "" ? "" : parseInt(e.target.value))
+                        : p.type === "float" ? (e.target.value === "" ? "" : parseFloat(e.target.value))
+                        : e.target.value,
+                    })}
+                  />
+                </div>
+              ))}
               <div className="flex items-center gap-2">
                 <Label className="text-xs whitespace-nowrap">数据</Label>
                 <Select value={dataFile || "__demo"} onValueChange={(v) => setDataFile(v === "__demo" ? "" : v)}>
@@ -219,7 +232,7 @@ export default function Expression() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">滚动 IC 序列</CardTitle>
-                <CardDescription>周期 {icPeriod} · 共 {result.n_days} 个交易日 · 因子均值 {result.factor_mean}</CardDescription>
+                <CardDescription>周期 {evalCfg.ic_period ?? "—"} · 共 {result.n_days} 个交易日 · 因子均值 {result.factor_mean}</CardDescription>
               </CardHeader>
               <CardContent className="pl-2">
                 <div className="h-[240px]">
@@ -241,9 +254,27 @@ export default function Expression() {
                 </div>
               </CardContent>
             </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">评估完整输出</CardTitle>
+                <CardDescription>包含后端返回的全部字段（IC / RankIC / ICIR / 因子统计 / 滚动序列）</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <details>
+                  <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
+                  <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
+                </details>
+              </CardContent>
+            </Card>
           </>
         ) : result && !result.ok ? (
-          <Card><CardContent className="pt-6"><div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div></CardContent></Card>
+          <Card><CardContent className="space-y-2 pt-6">
+            <div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div>
+            <details className="rounded-md bg-muted/30 p-2">
+              <summary className="cursor-pointer text-[11px] text-muted-foreground">错误详情 JSON（含 trace）</summary>
+              <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
+            </details>
+          </CardContent></Card>
         ) : (
           <Card>
             <CardContent className="flex flex-col items-center justify-center py-16 text-center">

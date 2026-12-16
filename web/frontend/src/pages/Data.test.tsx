@@ -53,7 +53,7 @@ describe('ValidationCard — 非法数据', () => {
     render(<ValidationCard name="bad.csv" report={badReport as any} />)
     expect(screen.getByText('导入校验报告')).toBeInTheDocument()
     expect(screen.getByText('不可挖掘')).toBeInTheDocument()
-    expect(screen.getByText(/两种口径均不可用/)).toBeInTheDocument()
+    expect(screen.getAllByText(/两种口径均不可用/).length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/bad.csv · 2 行 · 3 列/)).toBeInTheDocument()
   })
 
@@ -67,7 +67,7 @@ describe('ValidationCard — 非法数据', () => {
     const buttons = screen.getAllByRole('button')
     // 第一、二个按钮是口径折叠按钮
     fireEvent.click(buttons[0])
-    expect(screen.getByText(/缺少必要列 high\/low\/volume/)).toBeInTheDocument()
+    expect(screen.getAllByText(/缺少必要列 high\/low\/volume/).length).toBeGreaterThanOrEqual(1)
   })
 })
 
@@ -81,7 +81,7 @@ describe('ValidationCard — 合格数据', () => {
     render(<ValidationCard name="good.csv" report={goodReport as any} />)
     const buttons = screen.getAllByRole('button')
     fireEvent.click(buttons[0])
-    expect(screen.getByText(/有效数据 300 行偏少/)).toBeInTheDocument()
+    expect(screen.getAllByText(/有效数据 300 行偏少/).length).toBeGreaterThanOrEqual(1)
   })
 
   it('report 为空时不渲染', () => {
@@ -132,7 +132,7 @@ describe('ModeBlock — 单口径边界', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('统计字段超多时最多显示 8 项', () => {
+  it('统计字段全部展示（不截断）', () => {
     const stats: Record<string, number> = {}
     for (let i = 0; i < 15; i++) stats[`k${i}`] = i
     render(
@@ -143,8 +143,8 @@ describe('ModeBlock — 单口径边界', () => {
       />
     )
     fireEvent.click(screen.getByRole('button'))
-    // Object.entries(...).slice(0,8)：应只渲染 8 个统计徽标
+    // 设计总纲要求输出字段全展示：15 个统计键必须全部渲染
     const badges = screen.getAllByText(/^k\d+=\d+$/)
-    expect(badges.length).toBe(8)
+    expect(badges.length).toBe(15)
   })
 })

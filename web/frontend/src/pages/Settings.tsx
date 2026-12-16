@@ -185,6 +185,15 @@ export default function Settings() {
               <span>计算设备：</span><Badge variant={status?.gpu_available ? "success" : "secondary"}>{status?.device || "检测中"}</Badge>
               <span className="ml-auto text-muted-foreground">Python {status?.python || "—"}</span>
             </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
+              <div className="rounded-md border p-2"><span className="text-muted-foreground">仓库根目录：</span><span className="font-mono break-all">{status?.repo_root || "—"}</span></div>
+              <div className="rounded-md border p-2"><span className="text-muted-foreground">已保存因子池：</span><span className="font-mono">{status?.stats?.saved_pools ?? "—"}</span></div>
+              <div className="rounded-md border p-2"><span className="text-muted-foreground">训练任务记录：</span><span className="font-mono">{status?.stats?.tasks ?? "—"}</span></div>
+            </div>
+            <details className="mt-3 rounded-md bg-muted/30 p-2">
+              <summary className="cursor-pointer text-[11px] text-muted-foreground">系统状态完整输出 JSON</summary>
+              <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(status, null, 2)}</pre>
+            </details>
           </CardContent>
         </Card>
       </TabsContent>

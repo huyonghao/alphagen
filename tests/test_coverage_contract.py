@@ -210,3 +210,34 @@ def test_market_rule_fields_cover_market_spec_and_are_rendered():
     assert "market_rule_fields" in tsx, "研究页未由 catalog.market_rule_fields 动态渲染市场规则"
     assert "marketsUpdate" in tsx and "marketsReset" in tsx, "研究页缺少市场规则维护接口调用"
     assert "catalog?.experiment_params" in tsx, "研究页未消费 catalog.experiment_params"
+
+
+def test_mining_task_output_renders_result():
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Mining.tsx").read_text(encoding="utf-8")
+    assert "TaskOutput" in tsx, "挖掘页未展示任务全量输出（含 [RESULT_JSON] 结果）"
+    assert "detail.result" in tsx, "挖掘页未读取后端任务 result 字段"
+
+
+def test_evaluate_params_cover_request_fields_and_are_rendered():
+    """EvaluateRequest 的每个字段都必须由 catalog.evaluate_params 暴露，并由表达式页消费。"""
+    from web.api.main import EvaluateRequest
+    from web.api.catalog import CATALOG
+
+    keys = {p["key"] for p in CATALOG["evaluate_params"]}
+    missing = set(EvaluateRequest.model_fields) - {"expression", "data"} - keys
+    assert missing == set(), f"EvaluateRequest 字段未在 catalog 暴露: {sorted(missing)}"
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Expression.tsx").read_text(encoding="utf-8")
+    assert "catalog?.evaluate_params" in tsx, "表达式页未由 catalog 动态渲染评价参数"
+    assert "评估完整输出" in tsx, "表达式页未展示评估完整输出 JSON"
+
+
+def test_remaining_pages_show_full_outputs():
+    pool = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Pool.tsx").read_text(encoding="utf-8")
+    assert "sharpe" in pool and "annual_return" in pool and "trade_metrics" in pool
+    assert "因子池完整输出" in pool
+    data = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Data.tsx").read_text(encoding="utf-8")
+    assert "校验报告完整输出 JSON" in data
+    # 不允许再对 stats 做截断展示
+    assert ".slice(0, 8)" not in data
+    settings = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Settings.tsx").read_text(encoding="utf-8")
+    assert "系统状态完整输出 JSON" in settings

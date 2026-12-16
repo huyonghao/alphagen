@@ -191,12 +191,17 @@ TRAIN_EVAL_PARAMS = [
 
 # 表达式实验室的评价口径参数（evaluate 端点用，原来写死 period=20）
 EVAL_PARAMS = [
+    {"key": "target_horizon", "label": "预测周期(根K线)", "type": "int",
+     "default": 5, "min": 1, "max": 60, "step": 1,
+     "desc": "未来 N 根 K 线收益作为 IC 目标；日线 5 ≈ 1 周。"},
     {"key": "ic_period", "label": "IC 平滑周期", "type": "int",
      "default": 20, "min": 1, "max": 120, "step": 1,
      "desc": "计算 ICIR 与滚动 IC 曲线时的滑动窗口。"},
     {"key": "max_backtrack_days", "label": "数据回看天数", "type": "int",
      "default": 60, "min": 20, "max": 120, "step": 5,
      "desc": "计算滚动因子时额外向前取的天数，避免开头 NaN。"},
+    {"key": "train_end", "label": "评价截止日", "type": "str", "default": "",
+     "desc": "只用该日期之前的数据评价；留空使用数据全区间。"},
 ]
 
 # 输出路径

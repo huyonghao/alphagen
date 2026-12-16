@@ -1147,6 +1147,22 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
     raise HTTPException(400, f"未实现命令构建: {method_key}")
 
 
+
+def _parse_result_json_line(line: str):
+    """从子进程 stdout 行中提取 [RESULT_JSON] 载荷；非结果行返回 None。"""
+    marker = "[RESULT_JSON]"
+    if marker not in line:
+        return None
+    payload = line.split(marker, 1)[1].strip()
+    if not payload:
+        return None
+    try:
+        parsed = json.loads(payload)
+    except Exception:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None):
     """在线程中启动子进程，实时读日志，更新任务状态。"""
     log_path = TASKS_DIR / f"{task_id}.log"
@@ -1232,6 +1248,13 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                 if len(lines) > 500:
                     lines = lines[-500:]
                 task["log"] = lines[-80:]
+                # 子进程以 [RESULT_JSON] 打印的最终结果（因子池/IC/交易指标）落回任务输出
+                parsed_result = _parse_result_json_line(line)
+                if parsed_result is not None:
+                    task["result"] = parsed_result
+                    task.pop("result_parse_error", None)
+                elif "[RESULT_JSON]" in line:
+                    task["result_parse_error"] = line.strip()[:300]
                 # ★ 结构化解析：每行日志解析为 {level, stage, msg, ts, elapsed_ms}
                 entry = parse_log_line(line)
                 entries.append(entry)
