@@ -23,6 +23,7 @@ from alphagen.utils.mining_log import parse_log_line
 from web.api import config_store
 from web.api.catalog import CATALOG
 from web.api.paths import OUT_DIR, REPO_ROOT, TASKS_DIR, ensure_safe_task_id, resolve_data_path
+from web.api.task_queue import scrub_error_text
 from single_asset.experiment_registry import _redact as redact_sensitive
 
 TASKS: Dict[str, Dict[str, Any]] = {}
@@ -225,6 +226,9 @@ def _persist_task(task: Dict[str, Any]) -> None:
     safe_task = dict(task)
     if "params" in safe_task:
         safe_task["params"] = redact_sensitive(safe_task.get("params") or {})
+    # 错误摘要来自子进程 stderr，可能夹带服务器绝对路径；落盘前统一清洗
+    if isinstance(safe_task.get("error"), str):
+        safe_task["error"] = scrub_error_text(safe_task["error"])
     try:
         temporary.write_text(json.dumps(safe_task, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(target)

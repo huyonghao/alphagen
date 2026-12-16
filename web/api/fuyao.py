@@ -59,6 +59,9 @@ EXCHANGES = ("SH", "SZ", "BJ", "CFFEX", "SHFE", "INE", "DCE", "CZCE", "GFEX", "S
 # 中国 A 股统一 UTC+8，无夏令时；用固定偏移避免 zoneinfo 时区库依赖。
 CST = timezone(timedelta(hours=8))
 
+# 单个上游响应的最大字节数（防异常/超大响应拖垮内存），与请求体上限思路一致。
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
 # 可注入的 HTTP GET 函数签名：(url, headers, timeout) -> dict
 HttpGet = Callable[[str, Dict[str, str], int], Dict[str, Any]]
 
@@ -137,7 +140,20 @@ def _http_get(url: str, headers: Dict[str, str], timeout: int) -> Dict[str, Any]
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8")
+            # 分块读取并累计，超限立即中止，避免一次性 read() 把超大响应读进内存
+            chunks: List[bytes] = []
+            total = 0
+            while True:
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise FuyaoError(
+                        f"上游响应超过 {MAX_RESPONSE_BYTES // (1024 * 1024)}MB 上限，已中止"
+                    )
+                chunks.append(chunk)
+            raw = b"".join(chunks).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as ex:
         raise FuyaoError(f"HTTP {ex.code}: {ex.reason}") from ex
     except urllib.error.URLError as ex:

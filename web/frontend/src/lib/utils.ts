@@ -5,6 +5,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** 页面是否处于可见状态；SSR/测试环境无 document 时视为可见，避免轮询被永久暂停。 */
+export function isPageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden"
+}
+
 /**
  * A 股涨跌配色约定：涨/正为红、跌/负为绿（与欧美相反）。
  * 全站收益、权重、环比的着色统一走这里，避免各页面各写一套而漂移。

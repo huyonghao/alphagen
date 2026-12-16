@@ -5,7 +5,7 @@ import {
   LineChart, GitCompareArrows, Settings2, ShieldCheck, ChevronLeft, PanelLeft,
   Search, Bell, ExternalLink, CircleHelp, Activity, Zap, Keyboard, RefreshCw, X,
 } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { cn, isPageVisible } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -87,7 +87,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const tasksInFlight = React.useRef(false)
   const refreshTasks = React.useCallback(() => {
-    if (tasksInFlight.current) return
+    if (tasksInFlight.current || !isPageVisible()) return
     tasksInFlight.current = true
     api.trainList()
       .then((d) => setTasks(d.items || []))
@@ -98,7 +98,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     refreshTasks()
     const id = window.setInterval(refreshTasks, 30000)
-    return () => window.clearInterval(id)
+    const onVisible = () => { if (isPageVisible()) refreshTasks() }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onVisible) }
   }, [refreshTasks])
 
   const activeTasks = tasks.filter((t) => t.status === "running" || t.status === "queued")

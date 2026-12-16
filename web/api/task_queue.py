@@ -39,9 +39,13 @@ def _now() -> str:
 _ABS_PATH_RE = re.compile(r"(?<![\w:])/(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+")
 
 
-def _scrub_error_text(text: str) -> str:
+def scrub_error_text(text: str) -> str:
     """去掉错误文本里的服务器绝对路径，只保留末级文件名。"""
     return _ABS_PATH_RE.sub(lambda m: m.group(0).rsplit("/", 1)[-1], str(text))
+
+
+# 兼容既有内部调用与测试引用
+_scrub_error_text = scrub_error_text
 
 
 class PersistentTaskQueue:

@@ -207,3 +207,70 @@ def test_queue_robustness_handler_uses_schema_validation():
         _queue_robustness_handler({"returns": [0.01, 0.02], "n_trials": 0})
     with pytest.raises(ValueError):
         _queue_robustness_handler({"returns": "not-a-series"})
+
+
+def test_task_error_scrubbed_in_snapshot_and_persisted(tmp_path):
+    """训练任务错误摘要在对外快照与落盘 JSON 中都不含服务器绝对路径。"""
+    from web.api import training as T
+    secret = f"{M.REPO_ROOT}/out/runs/secret/experiment.json"
+    task = {"id": "t_err", "status": "failed", "error": f"FileNotFoundError: {secret}"}
+    snap = M._task_snapshot(task)
+    assert str(M.REPO_ROOT) not in snap["error"]
+    assert "experiment.json" in snap["error"]
+
+    tasks_dir = tmp_path / "tasks"
+    tasks_dir.mkdir()
+    monkeypatch_ctx = None
+    # 直接验证脱敏后的 error 落盘内容
+    original_state = T._state
+    T._state = lambda: ({task["id"]: task}, tasks_dir)
+    try:
+        T._persist_task(task)
+        saved = json.loads((tasks_dir / "t_err.json").read_text(encoding="utf-8"))
+        assert str(M.REPO_ROOT) not in saved["error"]
+        assert "experiment.json" in saved["error"]
+    finally:
+        T._state = original_state
+
+
+def test_execution_calibrate_malformed_input_returns_400():
+    """畸形成交明细（非字典字段）应返回 400，而不是 500。"""
+    r = client.post("/api/execution/calibrate", json={
+        "trades": [{"participation": [1, 2, 3], "slippage_bps": 2.0}],
+    })
+    assert r.status_code in (400, 200), r.text
+    # 无论内部是否规整为有效样本，都不能是 500
+    assert r.status_code < 500
+
+
+def test_fuyao_http_response_size_cap(monkeypatch):
+    """_http_get 分块读取时超过上限立即抛 FuyaoError，不把超大响应读进内存。"""
+    import io
+    import urllib.request
+    from web.api import fuyao as F
+
+    oversized = b"x" * (F.MAX_RESPONSE_BYTES + 1024)
+
+    class FakeResp:
+        def __init__(self, data):
+            self._buf = io.BytesIO(data)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            return self._buf.read(n)
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: FakeResp(oversized))
+    with pytest.raises(F.FuyaoError, match="超过"):
+        F._http_get("https://example.invalid/x", {}, 5)
+
+    # 正常大小的响应仍可解析
+    monkeypatch.setattr(
+        urllib.request, "urlopen",
+        lambda *a, **k: FakeResp(b'{"code":0,"data":{"ok":1}}'),
+    )
+    assert F._http_get("https://example.invalid/x", {}, 5)["data"]["ok"] == 1

@@ -3,7 +3,7 @@
  * 避免各页面内联各写一套而漂移（曾出现 Backtest 正绿负红与全站相反）。
  */
 import { describe, it, expect } from "vitest"
-import { pnlColorClass, pnlColorHex } from "./utils"
+import { pnlColorClass, pnlColorHex, isPageVisible } from "./utils"
 
 describe("A 股涨红跌绿配色", () => {
   it("class：正收益红、负收益绿", () => {
@@ -23,5 +23,21 @@ describe("A 股涨红跌绿配色", () => {
     expect(pnlColorClass(undefined)).toBe("text-red-600") // undefined ?? 0 → 0 → 红
     expect(pnlColorHex(null)).toBe("#dc2626")
     expect(pnlColorHex(undefined)).toBe("#dc2626")
+  })
+})
+
+describe("页面可见性判断（轮询暂停依据）", () => {
+  it("无 document 或可见时返回 true", () => {
+    // jsdom 默认 visibilityState 为 "visible"
+    expect(isPageVisible()).toBe(true)
+  })
+
+  it("页面隐藏时返回 false，轮询应跳过", () => {
+    const spy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden")
+    try {
+      expect(isPageVisible()).toBe(false)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

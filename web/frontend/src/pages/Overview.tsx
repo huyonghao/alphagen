@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { api } from "@/lib/api"
-import { cn, pnlColorClass } from "@/lib/utils"
+import { cn, pnlColorClass, isPageVisible } from "@/lib/utils"
 import { RefreshCw } from "lucide-react"
 
 const STATUS_MAP: Record<string, { label: string; variant: any }> = {
@@ -114,9 +114,12 @@ export default function Overview() {
   React.useEffect(() => {
     if (!hasActive) return
     const id = window.setInterval(() => {
+      if (!isPageVisible()) return
       api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
     }, 3000)
-    return () => window.clearInterval(id)
+    const onVisible = () => { if (isPageVisible()) api.trainList().then((d) => setTasks(d.items || [])).catch(() => {}) }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onVisible) }
   }, [hasActive])
 
   const equityData = React.useMemo(

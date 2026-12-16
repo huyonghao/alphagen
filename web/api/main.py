@@ -36,7 +36,7 @@ from web.api.catalog import CATALOG
 from web.api import config_store
 from web.api import fuyao as fuyao_client
 from web.api.runlog import StageTracer, make_trace
-from web.api.task_queue import PersistentTaskQueue, QueueFullError
+from web.api.task_queue import PersistentTaskQueue, QueueFullError, scrub_error_text
 from web.api.schemas import (
     ParseRequest, EvaluateRequest, GenerateDataRequest, FuyaoSearchRequest,
     FuyaoFetchRequest, TrainRequest, BacktestRequest, RobustnessRequest,
@@ -623,6 +623,8 @@ def _task_snapshot(task: Dict[str, Any]) -> Dict[str, Any]:
         snap["command"] = scrub_command_text(snap["command"])
     if isinstance(snap.get("result"), dict):
         snap["result"] = _scrub_paths_in_result(snap["result"])
+    if isinstance(snap.get("error"), str):
+        snap["error"] = scrub_error_text(snap["error"])
     return snap
 
 
@@ -1732,6 +1734,10 @@ def execution_calibrate(req: ImpactCalibrateRequest):
         return {"ok": True, "result": result}
     except ValueError as ex:
         raise HTTPException(400, str(ex))
+    except HTTPException:
+        raise
+    except Exception as ex:  # noqa: BLE001 - 畸形成交明细不应回到 500
+        raise HTTPException(400, f"标定失败: {type(ex).__name__}: {ex}")
 
 
 @app.post("/api/execution/simulate")

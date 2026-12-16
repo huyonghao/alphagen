@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { cn } from "@/lib/utils"
+import { cn, isPageVisible } from "@/lib/utils"
 import { api, type Catalog, type MethodDef } from "@/lib/api"
 import { ParamControl, JsonBlock } from "@/components/ParamControls"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
@@ -68,7 +68,7 @@ export default function Mining() {
     let stopped = false
     let inFlight = false
     const poll = () => {
-      if (inFlight) return
+      if (inFlight || !isPageVisible()) return
       inFlight = true
       api.trainStatus(activeTask).then((d) => {
         if (stopped) return
@@ -118,9 +118,12 @@ export default function Mining() {
   React.useEffect(() => {
     if (!hasActiveTask) return
     const id = window.setInterval(() => {
+      if (!isPageVisible()) return
       api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
     }, 4000)
-    return () => window.clearInterval(id)
+    const onVisible = () => { if (isPageVisible()) api.trainList().then((d) => setTasks(d.items || [])).catch(() => {}) }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => { window.clearInterval(id); document.removeEventListener("visibilitychange", onVisible) }
   }, [hasActiveTask])
 
   function setValue(key: string, val: any) {

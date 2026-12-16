@@ -946,3 +946,12 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **接口与模型**：`FuyaoFetchRequest` 新增 `asset_type/mode/batch/session/trade_date`，`start/end` 支持留空语义；`data_fuyao_fetch` 按模式路由、统一存储配额与原子写盘，响应补齐 `asset_type/mode/batch/thscodes/session/trade_date` 等字段；`FuyaoSearchRequest` 新增 `exchange/asset_type` 并校验枚举。
 - **前端**：`catalog.py` 的 `FUYAO_FETCH_PARAMS`/`FUYAO_SEARCH_PARAMS` 全量声明新参数（含 `showWhen` 条件显示）；`FuyaoCard` 支持布尔开关、条件显示、检索过滤动态渲染、拉取结果摘要与完整 JSON 输出；`api.ts` 兼容旧 `fuyaoSearch` 数值参数并传递过滤条件。
 - **测试**：新增 `tests/test_fuyao_markets.py` 22 项覆盖各端点路由/参数/字段映射/边界与端点落盘；契约测试新增行情参数全覆盖断言；前端新增 3 项（条件显示、检索过滤、结果完整输出），后端 457 项、前端 102 项全通过。
+
+
+### 18.16 错误脱敏与资源边界加固（第 1 轮循环）
+
+- **训练错误脱敏**：`task_queue.scrub_error_text` 提升为公开复用函数；训练任务的 `error` 摘要在 `_task_snapshot`（对外 status/list）与 `_persist_task`（落盘 JSON）两处统一清洗子进程 stderr 中的服务器绝对路径，与队列/实验清单口径一致。
+- **fuyao 响应上限**：`fuyao._http_get` 改为 64KB 分块读取并累计，超过 `MAX_RESPONSE_BYTES`（16MB）立即抛 `FuyaoError` 中止，避免异常上游超大响应一次性读入内存。
+- **标定异常兜底**：`/api/execution/calibrate` 在 `ValueError` 之外补充通用异常兜底（畸形成交明细返回 400 而非 500），并显式透传 HTTPException。
+- **前端轮询可见性**：新增 `isPageVisible()`（SSR/测试无 document 视为可见），AppShell、Mining、Overview 的定时轮询在页面隐藏时跳过，监听 `visibilitychange` 在重新可见时补刷一次；通过工具函数单测守护。
+- **测试**：新增后端 3 项（训练错误脱敏快照+落盘、标定畸形输入 400、fuyao 响应上限）、前端 2 项（页面可见性判断）；后端 460 项、前端 104 项全通过，typecheck 与 build 通过。
