@@ -20,12 +20,41 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 BASE_URL = "https://fuyao.aicubes.cn"
 PATH_SEARCH = "/api/meta/tickers/search"
+PATH_TICKER_LIST = "/api/meta/tickers/list"
 PATH_HISTORICAL = "/api/a-share/prices/historical"
+PATH_HISTORICAL_BATCH = "/api/a-share/prices/historical-batch"
 PATH_SNAPSHOT = "/api/a-share/prices/snapshot"
+PATH_INDEX_HISTORICAL = "/api/a-share-index/prices/historical"
+PATH_INDEX_HISTORICAL_BATCH = "/api/a-share-index/prices/historical-batch"
+PATH_INDEX_SNAPSHOT = "/api/a-share-index/prices/snapshot"
+PATH_FUND_HISTORICAL = "/api/fund/market/historical"
+PATH_FUND_HISTORICAL_BATCH = "/api/fund/market/historical-batch"
+PATH_FUND_SNAPSHOT = "/api/fund/market/snapshot"
+PATH_FUTURES_DAILY = "/api/futures/prices/daily"
+PATH_FUTURES_INTRADAY = "/api/futures/prices/intraday"
+PATH_OPTIONS_DAILY = "/api/options/prices/daily"
+PATH_OPTIONS_INTRADAY = "/api/options/prices/intraday"
+
+# 与 fuyao 文档对齐的资产类型枚举（行情能力覆盖范围）
+ASSET_TYPES = (
+    "a-share", "a-share-index", "fund-etf", "fund-lof",
+    "futures", "futures-commodity-index", "options",
+)
+HISTORY_ASSET_TYPES = {
+    "a-share", "a-share-index", "fund-etf",
+    "futures", "futures-commodity-index", "options",
+}
+SNAPSHOT_ASSET_TYPES = {"a-share", "a-share-index", "fund-etf", "fund-lof"}
+INTRADAY_ASSET_TYPES = {"futures", "futures-commodity-index", "options"}
+SEARCH_ASSET_TYPES = (
+    "a-share", "a-share-index", "fund-otc", "fund-etf", "fund-lof",
+    "fund-reits", "forex", "futures", "futures-commodity-index", "options",
+)
+EXCHANGES = ("SH", "SZ", "BJ", "CFFEX", "SHFE", "INE", "DCE", "CZCE", "GFEX", "SSE", "SZSE")
 
 # 中国 A 股统一 UTC+8，无夏令时；用固定偏移避免 zoneinfo 时区库依赖。
 CST = timezone(timedelta(hours=8))
@@ -77,6 +106,32 @@ def ms_to_date(ms: Optional[int]) -> str:
     return datetime.fromtimestamp(int(ms) / 1000, tz=CST).strftime("%Y-%m-%d")
 
 
+def ms_to_datetime(ms: Optional[int]) -> str:
+    """毫秒 Unix 时间戳 -> yyyy-MM-dd HH:MM:SS（Asia/Shanghai）。None 返回空串。"""
+    if ms is None:
+        return ""
+    return datetime.fromtimestamp(int(ms) / 1000, tz=CST).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _today_str() -> str:
+    return datetime.now(CST).strftime("%Y-%m-%d")
+
+
+def _safe_date_to_ms(date_str: str, *, end_of_day: bool = False, field: str = "日期") -> int:
+    try:
+        return date_to_ms(date_str, end_of_day=end_of_day)
+    except (ValueError, TypeError) as ex:
+        raise FuyaoError(f"{field}格式错误（应为 yyyy-MM-dd）: {date_str!r}") from ex
+
+
+def _code_list(thscodes: str | Sequence[str]) -> List[str]:
+    if isinstance(thscodes, str):
+        raws = thscodes.split(",")
+    else:
+        raws = list(thscodes)
+    return [str(c).strip().upper() for c in raws if str(c).strip()]
+
+
 def _http_get(url: str, headers: Dict[str, str], timeout: int) -> Dict[str, Any]:
     """唯一的真实 HTTP 出口。单测通过 monkeypatch 本函数避免联网。"""
     req = urllib.request.Request(url, headers=headers, method="GET")
@@ -123,16 +178,27 @@ def search_tickers(
     limit: int = 10,
     http_get: Optional[HttpGet] = None,
     timeout: int = 30,
+    *,
+    exchange: str = "",
+    asset_type: str = "",
 ) -> List[Dict[str, Any]]:
-    """标的检索：按名称 / ticker / thscode 跨市场消歧。返回规范化条目列表。"""
+    """标的检索：按名称 / ticker / thscode 跨市场消歧，支持交易所与资产类型过滤。"""
     if not q or not str(q).strip():
         return []
+    params: Dict[str, Any] = {"q": str(q).strip(), "limit": max(1, min(50, int(limit)))}
+    ex = str(exchange or "").strip().upper()
+    if ex:
+        if ex not in EXCHANGES:
+            raise FuyaoError(f"不支持的交易所过滤 {exchange!r}，可选: {', '.join(EXCHANGES)}")
+        params["exchange"] = ex
+    at = ",".join(x.strip() for x in str(asset_type or "").split(",") if x.strip())
+    if at:
+        bad = [x for x in at.split(",") if x not in SEARCH_ASSET_TYPES]
+        if bad:
+            raise FuyaoError(f"不支持的资产类型 {bad!r}，可选: {', '.join(SEARCH_ASSET_TYPES)}")
+        params["asset_type"] = at
     getter = http_get or _http_get
-    data = _call(
-        PATH_SEARCH,
-        {"q": str(q).strip(), "limit": max(1, min(50, int(limit)))},
-        api_key, getter, timeout,
-    )
+    data = _call(PATH_SEARCH, params, api_key, getter, timeout)
     out: List[Dict[str, Any]] = []
     for it in data.get("item") or []:
         if not isinstance(it, dict):
@@ -145,8 +211,188 @@ def search_tickers(
             "asset_type": it.get("asset_type", ""),
             "currency": it.get("currency") or "CNY",
             "list_date": it.get("list_date") or "",
+            "end_date": it.get("end_date") or "",
+            "last_trade_date": it.get("last_trade_date") or "",
+            "last_delivery_date": it.get("last_delivery_date") or "",
         })
     return out
+
+
+def _bar_row(
+    it: Dict[str, Any],
+    *,
+    date_key: str = "date_ms",
+    intraday: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """把 fuyao K 线记录映射成平台标准 OHLCV 行；空收盘价（停牌）返回 None。"""
+    close = it.get("close_price")
+    if close is None:
+        return None
+    o = it.get("open_price")
+    h = it.get("high_price")
+    low = it.get("low_price")
+    volume = it.get("volume")
+    amount = it.get("turnover")
+    vwap: Optional[float] = None
+    try:
+        if amount is not None and volume and float(volume) > 0:
+            vwap = float(amount) / float(volume)
+    except (TypeError, ValueError):
+        vwap = None
+    if vwap is None:
+        triple = [x for x in (o, h, low) if x is not None]
+        vwap = sum(float(x) for x in triple) / len(triple) if triple else float(close)
+    raw_date = it.get(date_key)
+    row: Dict[str, Any] = {
+        "date": ms_to_datetime(raw_date) if intraday else ms_to_date(raw_date),
+        "open": o, "high": h, "low": low, "close": close,
+        "volume": volume, "amount": amount, "vwap": round(float(vwap), 6),
+    }
+    if it.get("open_interest") is not None:
+        row["open_interest"] = it.get("open_interest")
+    return row
+
+
+def _map_bars(items: Any, *, date_key: str = "date_ms") -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        row = _bar_row(it, date_key=date_key)
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+def _parse_window(start: str, end: str, *, asset_type: str) -> tuple[Optional[int], Optional[int]]:
+    """解析起止日期。期货/期权允许同时留空（上游返回最近 100 根）。"""
+    start_s = str(start or "").strip()
+    end_s = str(end or "").strip()
+    if asset_type in {"futures", "futures-commodity-index", "options"}:
+        if not start_s and not end_s:
+            return None, None
+        if start_s and not end_s:
+            end_s = _today_str()
+        if end_s and not start_s:
+            raise FuyaoError("期货/期权 K 线：起始日期与结束日期需同时提供或同时留空（同时留空取最近 100 根）")
+    else:
+        if not start_s:
+            raise FuyaoError(f"{asset_type} 历史行情必须填写起始日期")
+        if not end_s:
+            end_s = _today_str()
+    start_ms = _safe_date_to_ms(start_s, field="起始日期")
+    end_ms = _safe_date_to_ms(end_s, end_of_day=True, field="结束日期")
+    if end_ms < start_ms:
+        raise FuyaoError("结束日期不能早于起始日期")
+    return start_ms, end_ms
+
+
+def _call_history_single(
+    asset_type: str,
+    thscode: str,
+    start: str,
+    end: str,
+    api_key: Optional[str],
+    *,
+    adjust: str = "forward",
+    interval: str = "1d",
+    getter: HttpGet,
+    timeout: int = 30,
+) -> List[Dict[str, Any]]:
+    code = str(thscode or "").strip().upper()
+    if not code:
+        raise FuyaoError("thscode 不能为空")
+    if "," in code:
+        raise FuyaoError("单标的拉取 thscode 不能包含逗号；多标的请开启批量模式（batch）")
+    if interval not in ("1d", "1w", "1mo"):
+        raise FuyaoError(f"不支持的 K 线周期 {interval!r}，可选 1d/1w/1mo")
+
+    if asset_type == "a-share":
+        if adjust not in ("none", "forward", "backward"):
+            raise FuyaoError(f"不支持的复权方式 {adjust!r}，可选 none/forward/backward")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        # 单标的接口上游仅支持 1d；周/月线走批量接口（单代码）以真正支持 1w/1mo
+        if interval != "1d":
+            data = _call(PATH_HISTORICAL_BATCH, {
+                "thscodes": code, "interval": interval,
+                "start": start_ms, "end": end_ms, "adjust": adjust,
+            }, api_key, getter, timeout)
+            rows = [{k: v for k, v in r.items() if k != "instrument"}
+                    for r in _map_batch_groups(data.get("item"))]
+        else:
+            data = _call(PATH_HISTORICAL, {
+                "thscode": code, "interval": interval,
+                "start": start_ms, "end": end_ms, "adjust": adjust,
+            }, api_key, getter, timeout)
+            rows = _map_bars(data.get("item"))
+        if not rows:
+            raise FuyaoError(f"标的 {code} 在 {start}~{end} 区间无 K 线数据")
+        return rows
+
+    if asset_type == "a-share-index":
+        if interval != "1d":
+            raise FuyaoError("A 股/同花顺指数历史 K 线仅支持 1d 日线（上游限制）")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        data = _call(PATH_INDEX_HISTORICAL, {
+            "thscode": code, "interval": "1d", "start": start_ms, "end": end_ms,
+        }, api_key, getter, timeout)
+        rows = _map_bars(data.get("item"))
+        if not rows:
+            raise FuyaoError(f"指数 {code} 在 {start}~{end} 区间无 K 线数据（最多近 5 年）")
+        return rows
+
+    if asset_type == "fund-etf":
+        if interval != "1d":
+            raise FuyaoError("场内 ETF 历史日线仅支持 1d（上游限制）")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        data = _call(PATH_FUND_HISTORICAL, {
+            "thscode": code, "interval": "1d", "start": start_ms, "end": end_ms,
+        }, api_key, getter, timeout)
+        rows = _map_bars(data.get("item"))
+        if not rows:
+            raise FuyaoError(f"ETF {code} 在 {start}~{end} 区间无 K 线数据（仅支持 ETF，最多近 5 年）")
+        return rows
+
+    if asset_type in {"futures", "futures-commodity-index"}:
+        if interval != "1d":
+            raise FuyaoError("期货 K 线端外仅支持日线（day_1）")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        params: Dict[str, Any] = {"thscode": code, "time_period": "day_1"}
+        if start_ms is not None and end_ms is not None:
+            params.update({"start": start_ms, "end": end_ms})
+        data = _call(PATH_FUTURES_DAILY, params, api_key, getter, timeout)
+        rows = _map_bars(data.get("item"), date_key="timestamp")
+        if not rows:
+            raise FuyaoError(f"期货标的 {code} 无 K 线数据")
+        return rows
+
+    if asset_type == "options":
+        if interval != "1d":
+            raise FuyaoError("期权 K 线端外仅支持日线（day_1）")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        params = {"thscode": code, "time_period": "day_1"}
+        if start_ms is not None and end_ms is not None:
+            params.update({"start": start_ms, "end": end_ms})
+        data = _call(PATH_OPTIONS_DAILY, params, api_key, getter, timeout)
+        rows = _map_bars(data.get("item"), date_key="timestamp")
+        if not rows:
+            raise FuyaoError(f"期权标的 {code} 无 K 线数据")
+        return rows
+
+    raise FuyaoError(f"资产类型 {asset_type!r} 不支持历史 K 线，可选: {', '.join(sorted(HISTORY_ASSET_TYPES))}")
+
+
+def _map_batch_groups(groups: Any) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for group in groups or []:
+        if not isinstance(group, dict):
+            continue
+        code = str(group.get("thscode") or "").strip()
+        for row in _map_bars(group.get("item")):
+            row = dict(row)
+            row["instrument"] = code
+            rows.append(row)
+    return rows
 
 
 def fetch_ohlcv(
@@ -158,64 +404,200 @@ def fetch_ohlcv(
     interval: str = "1d",
     http_get: Optional[HttpGet] = None,
     timeout: int = 30,
+    *,
+    asset_type: str = "a-share",
 ) -> List[Dict[str, Any]]:
-    """拉单只标的历史 K 线，转成平台标准 OHLCV 行（含 amount/vwap）。
+    """按资产类型拉单只标的历史 K 线，转成平台标准 OHLCV 行（含 amount/vwap）。
 
-    fuyao 字段映射：
-        date_ms    -> date (Asia/Shanghai, yyyy-MM-dd)
-        open_price -> open
-        high_price -> high
-        low_price  -> low
-        close_price-> close
-        volume     -> volume
-        turnover   -> amount（成交额，平台新增特征 $amount 的真实数据源）
-        vwap       -> 用 turnover/volume 计算真实成交额加权均价（缺失时退化为典型价）
+    支持：a-share / a-share-index / fund-etf / futures / futures-commodity-index / options。
     """
-    if not thscode or not str(thscode).strip():
-        raise FuyaoError("thscode 不能为空")
+    getter = http_get or _http_get
+    return _call_history_single(
+        asset_type, thscode, start, end, api_key,
+        adjust=adjust, interval=interval, getter=getter, timeout=timeout,
+    )
+
+
+def fetch_ohlcv_batch(
+    asset_type: str,
+    thscodes: str | Sequence[str],
+    start: str,
+    end: str,
+    api_key: Optional[str],
+    *,
+    adjust: str = "forward",
+    interval: str = "1d",
+    http_get: Optional[HttpGet] = None,
+    timeout: int = 30,
+) -> List[Dict[str, Any]]:
+    """批量历史 K 线 → 横截面面板行（含 instrument 列），单次最多 10 个代码。"""
+    codes = _code_list(thscodes)
+    if not codes:
+        raise FuyaoError("批量历史 K 线至少需要一个 thscode")
+    if len(codes) > 10:
+        raise FuyaoError(f"批量历史 K 线单次最多 10 个代码，当前 {len(codes)} 个")
     if interval not in ("1d", "1w", "1mo"):
         raise FuyaoError(f"不支持的 K 线周期 {interval!r}，可选 1d/1w/1mo")
-    if adjust not in ("none", "forward", "backward"):
-        raise FuyaoError(f"不支持的复权方式 {adjust!r}，可选 none/forward/backward")
-    start_ms = date_to_ms(start)
-    end_ms = date_to_ms(end, end_of_day=True)
-    if end_ms < start_ms:
-        raise FuyaoError("结束日期不能早于起始日期")
-
+    joined = ",".join(codes)
     getter = http_get or _http_get
-    data = _call(
-        PATH_HISTORICAL,
-        {"thscode": str(thscode).strip(), "interval": interval,
-         "start": start_ms, "end": end_ms, "adjust": adjust},
-        api_key, getter, timeout,
-    )
+
+    if asset_type == "a-share":
+        if adjust not in ("none", "forward", "backward"):
+            raise FuyaoError(f"不支持的复权方式 {adjust!r}，可选 none/forward/backward")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        data = _call(PATH_HISTORICAL_BATCH, {
+            "thscodes": joined, "interval": interval,
+            "start": start_ms, "end": end_ms, "adjust": adjust,
+        }, api_key, getter, timeout)
+    elif asset_type == "a-share-index":
+        if interval != "1d":
+            raise FuyaoError("A 股/同花顺指数批量历史 K 线仅支持 1d")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        data = _call(PATH_INDEX_HISTORICAL_BATCH, {
+            "thscodes": joined, "interval": "1d", "start": start_ms, "end": end_ms,
+        }, api_key, getter, timeout)
+    elif asset_type == "fund-etf":
+        if interval != "1d":
+            raise FuyaoError("场内 ETF 批量历史日线仅支持 1d")
+        start_ms, end_ms = _parse_window(start, end, asset_type=asset_type)
+        data = _call(PATH_FUND_HISTORICAL_BATCH, {
+            "thscodes": joined, "interval": "1d", "start": start_ms, "end": end_ms,
+        }, api_key, getter, timeout)
+    else:
+        raise FuyaoError(
+            f"资产类型 {asset_type!r} 不支持批量历史 K 线，可选: a-share / a-share-index / fund-etf"
+        )
+    rows = _map_batch_groups(data.get("item"))
+    if not rows:
+        raise FuyaoError(f"{asset_type} 批量标的在 {start}~{end} 区间无 K 线数据")
+    return rows
+
+
+def fetch_snapshot(
+    asset_type: str,
+    thscodes: str | Sequence[str],
+    api_key: Optional[str],
+    *,
+    http_get: Optional[HttpGet] = None,
+    timeout: int = 30,
+) -> List[Dict[str, Any]]:
+    """行情快照 → 标准 OHLCV 单行（多标的自动带 instrument 列）。
+
+    支持：a-share / a-share-index / fund-etf / fund-lof（ETF/LOF 快照同一上游接口）。
+    """
+    if asset_type not in SNAPSHOT_ASSET_TYPES:
+        raise FuyaoError(
+            f"资产类型 {asset_type!r} 不支持快照，可选: {', '.join(sorted(SNAPSHOT_ASSET_TYPES))}"
+        )
+    codes = _code_list(thscodes)
+    if not codes:
+        raise FuyaoError("快照查询至少需要一个 thscode")
+    if len(codes) > 100:
+        raise FuyaoError(f"快照单次最多 100 个代码，当前 {len(codes)} 个")
+    joined = ",".join(codes)
+    getter = http_get or _http_get
+    if asset_type == "a-share":
+        data = _call(PATH_SNAPSHOT, {"thscodes": joined}, api_key, getter, timeout)
+    elif asset_type == "a-share-index":
+        data = _call(PATH_INDEX_SNAPSHOT, {"thscodes": joined}, api_key, getter, timeout)
+    else:
+        data = _call(PATH_FUND_SNAPSHOT, {"thscode": joined}, api_key, getter, timeout)
+
+    snap_date = ms_to_date(data.get("timestamp")) or _today_str()
     rows: List[Dict[str, Any]] = []
     for it in data.get("item") or []:
         if not isinstance(it, dict):
             continue
-        close = it.get("close_price")
-        if close is None:  # 停牌/空值行丢弃，避免污染校验
+        close = it.get("last_price")
+        if close is None:
             continue
         o = it.get("open_price")
         h = it.get("high_price")
         low = it.get("low_price")
         volume = it.get("volume")
         amount = it.get("turnover")
-        # 真实 VWAP = 成交额 / 成交量；缺失/异常时退化为典型价 (H+L+C)/3
-        vwap: Optional[float] = None
+        triple = [float(x) for x in (o, h, low, close) if x is not None]
+        vwap = None
         try:
             if amount is not None and volume and float(volume) > 0:
                 vwap = float(amount) / float(volume)
         except (TypeError, ValueError):
             vwap = None
         if vwap is None:
-            triple = [x for x in (o, h, low) if x is not None]
-            vwap = sum(float(x) for x in triple) / len(triple) if triple else float(close)
+            vwap = sum(triple) / len(triple) if triple else float(close)
+        row: Dict[str, Any] = {
+            "date": snap_date,
+            "open": o if o is not None else close,
+            "high": h if h is not None else close,
+            "low": low if low is not None else close,
+            "close": close,
+            "volume": volume,
+            "amount": amount,
+            "vwap": round(float(vwap), 6),
+        }
+        if len(codes) > 1:
+            row["instrument"] = str(it.get("thscode") or "")
+        for src, dst in (
+            ("prev_price", "prev_close"),
+            ("price_change", "price_change"),
+            ("price_change_ratio_pct", "price_change_ratio_pct"),
+            ("turnover_ratio_pct", "turnover_ratio_pct"),
+            ("price_amplitude_ratio_pct", "price_amplitude_ratio_pct"),
+        ):
+            if it.get(src) is not None:
+                row[dst] = it.get(src)
+        rows.append(row)
+    if not rows:
+        raise FuyaoError(f"{asset_type} 快照无有效报价（请检查 thscode 是否属于该资产类型）")
+    return rows
+
+
+def fetch_intraday(
+    asset_type: str,
+    thscode: str,
+    api_key: Optional[str],
+    *,
+    session: str = "intraday",
+    trade_date: str = "0",
+    http_get: Optional[HttpGet] = None,
+    timeout: int = 30,
+) -> List[Dict[str, Any]]:
+    """期货/期权分时行情 → 单点 OHLC 序列（O=H=L=C=price，date 带时分秒）。"""
+    if asset_type not in INTRADAY_ASSET_TYPES:
+        raise FuyaoError(
+            f"资产类型 {asset_type!r} 不支持分时行情，可选: {', '.join(sorted(INTRADAY_ASSET_TYPES))}"
+        )
+    code = str(thscode or "").strip().upper()
+    if not code:
+        raise FuyaoError("thscode 不能为空")
+    if "," in code:
+        raise FuyaoError("分时行情仅支持单个 thscode")
+    if session not in ("pre_market", "intraday", "post_market"):
+        raise FuyaoError(f"不支持的分时阶段 {session!r}，可选 pre_market/intraday/post_market")
+    td = str(trade_date if trade_date is not None else "0").strip()
+    if td not in ("", "0"):
+        raise FuyaoError("fuyao 端外分时仅支持当前交易日（trade_date=0）")
+    params: Dict[str, Any] = {"thscode": code, "session": session}
+    if td:
+        params["trade_date"] = td
+    path = PATH_FUTURES_INTRADAY if asset_type in {"futures", "futures-commodity-index"} else PATH_OPTIONS_INTRADAY
+    getter = http_get or _http_get
+    data = _call(path, params, api_key, getter, timeout)
+    rows: List[Dict[str, Any]] = []
+    for it in data.get("item") or []:
+        if not isinstance(it, dict):
+            continue
+        price = it.get("price")
+        if price is None:
+            continue
+        ts = it.get("timestamp")
         rows.append({
-            "date": ms_to_date(it.get("date_ms")),
-            "open": o, "high": h, "low": low, "close": close,
-            "volume": volume, "amount": amount, "vwap": round(float(vwap), 6),
+            "date": ms_to_datetime(ts),
+            "open": price, "high": price, "low": price, "close": price,
+            "volume": it.get("volume"),
+            "amount": it.get("turnover"),
+            "vwap": round(float(price), 6),
         })
     if not rows:
-        raise FuyaoError(f"标的 {thscode} 在 {start}~{end} 区间无 K 线数据")
+        raise FuyaoError(f"{code} 无分时数据（fuyao 端外仅支持当前交易日）")
     return rows

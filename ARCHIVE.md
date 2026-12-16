@@ -938,3 +938,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **统一错误解析**：`web/frontend/src/lib/api.ts` 抽出 `parseErrorPayload`，`req` 与 `uploadData` 共用：支持字符串 detail、校验失败对象（保留 `report` 透传）与 FastAPI 422 校验错误数组，输出 `字段: 提示` 拼接文案，不再回退成 `Unprocessable Entity` 或 `[object Object]`。
 - **设置页数字校验**：数字输入清空时保留空字符串而非 NaN；保存前校验非空、有限值、int 整数、schema `min/max` 范围以及列表项的纯数字格式，非法时 Toast 提示并阻止提交，避免向后端发送 `null` 才由 422 兜底。
 - **测试**：新增前端 3 项（API 422 校验数组可读标题、设置页空数字与超范围拦截），前端 99 项全通过；后端 435 项不变。
+
+
+### 18.14 fuyao 多资产行情全量支持（股票/指数/ETF/期货/期权 × 历史/快照/分时/批量）
+
+- **适配层**：`web/api/fuyao.py` 新增 11 个上游行情端点路由与统一 K 线/快照/分时映射：A 股历史（`historical`/`historical-batch`，周/月线走批量接口）、A 股与同花顺指数历史/批量（仅 1d，近 5 年）、场内 ETF 历史/批量（1d、前复权）、期货与商品指数日线（`time_period=day_1`，可留空日期取最近 100 根，保留 `open_interest`）、期权日线、A 股/指数/ETF/LOF 快照（单标的省略 instrument，多标的自带 `instrument`）、期货/期权分时（`session` 三阶段、当日单点 OHLC）。不支持的组合（LOF 历史、指数周线、期货批量、非当前交易日分时等）返回明确错误；标的检索支持 `exchange` 与 `asset_type`（含多值）过滤并补齐合约起止日期字段。
+- **接口与模型**：`FuyaoFetchRequest` 新增 `asset_type/mode/batch/session/trade_date`，`start/end` 支持留空语义；`data_fuyao_fetch` 按模式路由、统一存储配额与原子写盘，响应补齐 `asset_type/mode/batch/thscodes/session/trade_date` 等字段；`FuyaoSearchRequest` 新增 `exchange/asset_type` 并校验枚举。
+- **前端**：`catalog.py` 的 `FUYAO_FETCH_PARAMS`/`FUYAO_SEARCH_PARAMS` 全量声明新参数（含 `showWhen` 条件显示）；`FuyaoCard` 支持布尔开关、条件显示、检索过滤动态渲染、拉取结果摘要与完整 JSON 输出；`api.ts` 兼容旧 `fuyaoSearch` 数值参数并传递过滤条件。
+- **测试**：新增 `tests/test_fuyao_markets.py` 22 项覆盖各端点路由/参数/字段映射/边界与端点落盘；契约测试新增行情参数全覆盖断言；前端新增 3 项（条件显示、检索过滤、结果完整输出），后端 457 项、前端 102 项全通过。

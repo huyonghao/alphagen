@@ -127,10 +127,22 @@ export const api = {
   generateData: (payload: Record<string, any>) =>
     req("/api/data/generate", { method: "POST", body: JSON.stringify(payload) }),
   // fuyao 所有参数（含 API Key）均由前端本次 POST 传入，后端不读环境变量、key 不进 URL
-  fuyaoSearch: (q: string, api_key: string, limit = 10) =>
-    req("/api/data/fuyao/search", {
-      method: "POST", body: JSON.stringify({ q, api_key, limit }),
-    }),
+  fuyaoSearch: (
+    q: string,
+    api_key: string,
+    opts: number | { limit?: number; exchange?: string; asset_type?: string } = 10,
+  ) => {
+    const o = typeof opts === "number" ? { limit: opts } : opts
+    return req("/api/data/fuyao/search", {
+      method: "POST",
+      body: JSON.stringify({
+        q, api_key,
+        limit: o.limit ?? 10,
+        ...(o.exchange ? { exchange: o.exchange } : {}),
+        ...(o.asset_type ? { asset_type: o.asset_type } : {}),
+      }),
+    })
+  },
   fuyaoFetch: (payload: Record<string, any>) =>
     req("/api/data/fuyao/fetch", { method: "POST", body: JSON.stringify(payload) }),
   uploadData: async (file: File) => {

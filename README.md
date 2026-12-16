@@ -93,6 +93,8 @@ web\start.bat              # Windows
 
 同花顺 fuyao API Key 仅由前端随请求头/请求体传入，不进入 URL、日志、磁盘或回显。
 
+fuyao 行情覆盖（`/api/data/fuyao/fetch`，参数全部由 catalog 驱动前端展示）：资产类型支持 A 股 `a-share`、A 股/同花顺指数 `a-share-index`、场内 ETF `fund-etf`、场内 LOF `fund-lof`（快照）、期货 `futures` / 商品指数 `futures-commodity-index`、期权 `options`；模式支持历史 K 线 `history`（A 股 1d/1w/1mo，指数/ETF 1d 最长 5 年，期货/期权日线可留空日期取最近 100 根）、批量面板 `batch`（最多 10 个代码，输出 `instrument` 列）、行情快照 `snapshot`（A 股/指数/ETF/LOF）、分时 `intraday`（期货/期权当日分时，`session` 可选盘前/盘中/盘后）。标的检索支持 `exchange` 与 `asset_type` 过滤；返回统一映射为平台 OHLCV（含 `amount/vwap`，期货/期权含 `open_interest`，分时单点 OHLC）。
+
 ## 公网部署
 
 1. **必须注入访问密钥**：设置 `ALPHAGEN_API_KEY` 后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；用户在设置页填写同一密钥（仅存 `sessionStorage`）。未设置时 API 无鉴权，仅适合本机开发。
@@ -142,13 +144,13 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 ## 测试
 
 ```bash
-PYTHONPATH=. python -m pytest tests/ -q      # 后端 435 项
-cd web/frontend && pnpm test                 # 前端 99 项（vitest，19 个测试文件）
+PYTHONPATH=. python -m pytest tests/ -q      # 后端 457 项
+cd web/frontend && pnpm test                 # 前端 102 项（vitest，19 个测试文件）
 cd web/frontend && pnpm run typecheck        # 仅类型检查（tsc -b）
 cd web/frontend && pnpm run build            # 类型检查 + 生产构建
 ```
 
-覆盖数据校验边界、四算法官方库链路、IC/ICIR、性能等价性、日志、fuyao、稳健性、数据治理、市场与撮合、知识库、异步队列、实验注册表、并发存储与限流/配额边界、路径与密钥脱敏、表达式白名单及前后端覆盖契约；`pytest.ini` 已隔离环境中损坏的第三方插件。
+覆盖数据校验边界、四算法官方库链路、IC/ICIR、性能等价性、日志、fuyao 多资产行情（股票/指数/ETF/期货/期权 × 历史/快照/分时/批量）、稳健性、数据治理、市场与撮合、知识库、异步队列、实验注册表、并发存储与限流/配额边界、路径与密钥脱敏、表达式白名单及前后端覆盖契约；`pytest.ini` 已隔离环境中损坏的第三方插件。
 
 ## 维护约定
 

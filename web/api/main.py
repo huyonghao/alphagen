@@ -1000,7 +1000,10 @@ def data_fuyao_search(req: FuyaoSearchRequest):
     if key is None:
         raise HTTPException(400, "未配置 API Key：请在页面填入后重试（本次使用，不会保存）")
     try:
-        items = fuyao_client.search_tickers(req.q, key, limit=req.limit)
+        items = fuyao_client.search_tickers(
+            req.q, key, limit=req.limit,
+            exchange=req.exchange, asset_type=req.asset_type,
+        )
         return {"ok": True, "items": items}
     except fuyao_client.FuyaoError as ex:
         raise HTTPException(400, str(ex))
@@ -1010,31 +1013,61 @@ def data_fuyao_search(req: FuyaoSearchRequest):
 
 @app.post("/api/data/fuyao/fetch")
 def data_fuyao_fetch(req: FuyaoFetchRequest):
-    """拉取同花顺 fuyao 历史 K 线 -> 标准 OHLCV -> 校验 -> 落 DATA_DIR。"""
+    """拉取同花顺 fuyao 行情（股票/指数/ETF/期货/期权 × 历史/快照/分时）→ OHLCV → 校验落盘。"""
     import pandas as pd
     key = fuyao_client.normalize_api_key(req.api_key)
     if key is None:
         raise HTTPException(400, "未配置 API Key：请在页面填入后重试（本次使用，不会保存）")
+    codes = fuyao_client._code_list(req.thscode)
+    if not codes:
+        raise HTTPException(400, "thscode 不能为空")
     try:
-        rows = fuyao_client.fetch_ohlcv(
-            req.thscode, req.start, req.end, key,
-            adjust=req.adjust, interval=req.interval,
-        )
+        if req.mode == "history":
+            if req.batch:
+                rows = fuyao_client.fetch_ohlcv_batch(
+                    req.asset_type, codes, req.start, req.end, key,
+                    adjust=req.adjust, interval=req.interval,
+                )
+            else:
+                if len(codes) != 1:
+                    raise fuyao_client.FuyaoError("单标的拉取 thscode 不能包含逗号；多标的请开启批量模式（batch）")
+                rows = fuyao_client.fetch_ohlcv(
+                    codes[0], req.start, req.end, key,
+                    adjust=req.adjust, interval=req.interval,
+                    asset_type=req.asset_type,
+                )
+        elif req.mode == "snapshot":
+            rows = fuyao_client.fetch_snapshot(req.asset_type, codes, key)
+        else:  # intraday
+            if len(codes) != 1:
+                raise fuyao_client.FuyaoError("分时行情仅支持单个 thscode")
+            rows = fuyao_client.fetch_intraday(
+                req.asset_type, codes[0], key,
+                session=req.session, trade_date=req.trade_date,
+            )
     except fuyao_client.FuyaoError as ex:
         raise HTTPException(400, str(ex))
     except Exception as ex:  # noqa: BLE001
-        raise HTTPException(400, f"K 线拉取失败: {type(ex).__name__}: {ex}")
+        raise HTTPException(400, f"行情拉取失败: {type(ex).__name__}: {ex}")
 
     df = pd.DataFrame(rows)
     # 日期列统一字符串，避免 parquet 读取后类型漂移
     df["date"] = df["date"].astype(str)
     _ensure_storage_quota(len(df) * max(1, len(df.columns)) * 16)
     report = _validate_uploaded(df)
-    name = write_dataset(df, req.filename, req.fmt, data_dir=DATA_DIR)
+    try:
+        name = write_dataset(df, req.filename, req.fmt, data_dir=DATA_DIR)
+    except ValueError as ex:
+        raise HTTPException(400, str(ex))
     return {
         "ok": True, "name": name,
-        "thscode": req.thscode, "adjust": req.adjust, "interval": req.interval,
+        "asset_type": req.asset_type, "mode": req.mode, "batch": bool(req.batch),
+        "thscode": req.thscode, "thscodes": codes,
+        "adjust": req.adjust if (req.mode == "history" and req.asset_type == "a-share") else None,
+        "interval": req.interval,
         "start": req.start, "end": req.end,
+        "session": req.session if req.mode == "intraday" else None,
+        "trade_date": req.trade_date if req.mode == "intraday" else None,
         "rows": len(df), "columns": list(df.columns), "report": report,
     }
 

@@ -89,6 +89,7 @@ def test_all_param_types_renderable_by_frontend():
         "backtest_params", "data_gen_params", "evaluate_params", "execution_params",
         "order_params", "calibration_params", "robustness_params", "governance_params",
         "knowledge_params", "queue_params", "market_validate_params",
+        "fuyao_fetch_params", "fuyao_search_params",
     ):
         used_types |= {p["type"] for p in CATALOG[group]}
     # ParamControl：bool/select/datafile/int/float 显式分支，其余走 else(str)
@@ -277,4 +278,26 @@ def test_fuyao_search_params_cover_request_and_are_rendered():
     missing = set(FuyaoSearchRequest.model_fields) - {"q", "api_key"} - keys
     assert missing == set(), f"FuyaoSearchRequest 字段未在 catalog 暴露: {sorted(missing)}"
     tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Data.tsx").read_text(encoding="utf-8")
-    assert "fuyao_search_params" in tsx and "searchLimit" in tsx
+    # 检索参数由 catalog 动态渲染（limit/exchange/asset_type 全部可见可调）
+    assert "fuyao_search_params" in tsx
+    assert "initParams(searchParams)" in tsx and "searchParams.map" in tsx
+
+
+def test_fuyao_fetch_params_cover_request_and_are_rendered():
+    """fuyao 行情拉取的全部请求字段（资产类型/模式/批量/分时等）必须由 catalog 暴露并由前端消费。"""
+    from web.api.main import FuyaoFetchRequest
+    from web.api.catalog import CATALOG
+
+    keys = {p["key"] for p in CATALOG["fuyao_fetch_params"]}
+    missing = set(FuyaoFetchRequest.model_fields) - keys
+    assert missing == set(), f"FuyaoFetchRequest 字段未在 catalog 暴露: {sorted(missing)}"
+    by_key = {p["key"]: p for p in CATALOG["fuyao_fetch_params"]}
+    # 资产类型/模式枚举与上游能力对齐
+    assert set(by_key["asset_type"]["options"]) == {
+        "a-share", "a-share-index", "fund-etf", "fund-lof",
+        "futures", "futures-commodity-index", "options",
+    }
+    assert set(by_key["mode"]["options"]) == {"history", "snapshot", "intraday"}
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Data.tsx").read_text(encoding="utf-8")
+    assert "showWhen" in tsx and "p.type === \"bool\"" in tsx, "前端未支持 showWhen 条件显示与布尔参数"
+    assert "fuyao 行情完整输出 JSON" in tsx, "前端未展示 fuyao 行情输出完整 JSON"

@@ -10,9 +10,10 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
+import { Switch } from "@/components/ui/switch"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
-import { JsonBlock } from "@/components/ParamControls"
+import { JsonBlock, ParamControl, initParams } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
 import { cn } from "@/lib/utils"
 
@@ -299,13 +300,18 @@ export function FuyaoCard({
   onChange: (v: Record<string, any>) => void
   onFetched: (d: any) => void
 }) {
-  const limitParam = searchParams.find((p) => p.key === "limit")
-  const [searchLimit, setSearchLimit] = React.useState<number>(Number(limitParam?.default ?? 10))
+  // 默认值始终跟随 catalog；用户改动存 overrides，避免 props 引用变化触发渲染循环
+  const [searchOverrides, setSearchOverrides] = React.useState<Record<string, any>>({})
+  const searchCfg = React.useMemo(
+    () => ({ ...initParams(searchParams), ...searchOverrides }),
+    [searchParams, searchOverrides]
+  )
   const [query, setQuery] = React.useState("")
   const [hits, setHits] = React.useState<any[]>([])
   const [searching, setSearching] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState("")
+  const [result, setResult] = React.useState<any>(null)
 
   // API Key 状态完全由前端本地维护：不向后端查询（后端从不读环境变量）。
   const apiKey = String(values.api_key ?? "")
@@ -319,7 +325,7 @@ export function FuyaoCard({
     if (!configured) { setErr("请先在下方填入 API Key（本次使用，不会保存）"); return }
     setSearching(true); setErr("")
     try {
-      const d = await api.fuyaoSearch(query.trim(), apiKey, searchLimit)
+      const d = await api.fuyaoSearch(query.trim(), apiKey, { ...searchCfg })
       setHits(d.items || [])
     } catch (e: any) {
       setErr(e.message || "检索失败"); setHits([])
@@ -328,61 +334,68 @@ export function FuyaoCard({
 
   async function fetchKlines() {
     if (!configured) { setErr("请先在下方填入 API Key（本次使用，不会保存）"); return }
-    setBusy(true); setErr("")
+    setBusy(true); setErr(""); setResult(null)
     try {
       const d = await api.fuyaoFetch(values)
       if (!d.ok) throw new Error(d.error || "拉取失败")
+      setResult(d)
       onFetched(d)
     } catch (e: any) {
       setErr(e.message || "拉取失败")
     } finally { setBusy(false) }
   }
 
+  const visibleParams = params.filter((p) => {
+    if (!p.showWhen) return true
+    return Object.entries(p.showWhen).every(([k, allowed]) => allowed.includes(values[k] ?? p.default))
+  })
+  const resultModeLabel: Record<string, string> = {
+    history: "历史 K 线", snapshot: "行情快照", intraday: "分时",
+  }
+
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2">
-          <Download className="h-4 w-4" /> 同花顺 fuyao 获取 OHLCV
+          <Download className="h-4 w-4" /> 同花顺 fuyao 获取行情（股票/指数/ETF/期货/期权）
         </CardTitle>
         <CardDescription className="flex items-center gap-1.5">
           <KeyRound className="h-3.5 w-3.5" />
           {configured
-            ? <>API Key 已填入（{keyMasked}）· 仅本次使用不保存 · 历史 K 线含真实成交额 amount</>
+            ? <>API Key 已填入（{keyMasked}）· 仅本次使用不保存 · 支持历史K线 / 批量面板 / 快照 / 分时</>
             : <>请在下方填入 API Key（本次使用，不会保存）；后端不读取任何环境变量</>}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         {/* 标的检索 */}
         <div className="space-y-1.5">
-          <Label className="text-xs">标的检索（名称 / 代码 → thscode）</Label>
+          <Label className="text-xs">标的检索（名称 / 代码 → thscode，支持交易所与资产类型过滤）</Label>
           <div className="flex gap-1.5">
             <Input
               className="h-8 text-xs"
-              placeholder="如：贵州茅台 / 600519"
+              placeholder="如：贵州茅台 / 510300 / CU2601"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && search()}
             />
-            <Button size="sm" className="h-8" onClick={search} disabled={searching || !query.trim()}>
+            <Button size="sm" className="h-8" onClick={search} disabled={searching || !query.trim()} aria-label="检索标的">
               {searching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
             </Button>
           </div>
-          {limitParam && (
-            <div className="flex items-center gap-2">
-              <Label className="text-[11px]" title={limitParam.desc}>{limitParam.label}</Label>
-              <Input
-                type="number"
-                className="h-7 w-20 text-xs"
-                min={limitParam.min}
-                max={limitParam.max}
-                step={limitParam.step}
-                value={searchLimit}
-                onChange={(e) => setSearchLimit(Math.max(1, parseInt(e.target.value) || 1))}
-              />
+          {searchParams.length > 0 && (
+            <div className="flex flex-wrap items-end gap-2">
+              {searchParams.map((p) => (
+                <ParamControl
+                  key={p.key}
+                  param={p}
+                  value={searchCfg[p.key]}
+                  onChange={(v) => setSearchOverrides({ ...searchOverrides, [p.key]: v })}
+                />
+              ))}
             </div>
           )}
           {hits.length > 0 && (
-            <div className="max-h-28 overflow-auto rounded-md border">
+            <div className="max-h-32 overflow-auto rounded-md border">
               {hits.map((h, i) => (
                 <button
                   key={i}
@@ -391,20 +404,31 @@ export function FuyaoCard({
                 >
                   <span className="font-medium">{h.name}</span>
                   <span className="font-mono text-muted-foreground">{h.thscode}</span>
-                  <span className="ml-auto text-[10px] text-muted-foreground">{h.asset_type}</span>
+                  <span className="ml-auto text-[10px] text-muted-foreground">{h.asset_type}{h.exchange ? ` · ${h.exchange}` : ""}</span>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* 拉取参数（catalog 动态渲染） */}
+        {/* 拉取参数（catalog 动态渲染 + showWhen 条件显示） */}
         <div className="grid grid-cols-2 gap-2">
-          {params.map((p) => (
+          {visibleParams.map((p) => (
             <div key={p.key} className={["thscode", "api_key", "filename"].includes(p.key) ? "col-span-2" : ""}>
-              <Label className="text-xs">{p.label}{p.sensitive && " · 本次"}</Label>
-              {p.type === "select" ? (
-                <Select value={String(values[p.key] ?? p.default)} onValueChange={(v) => onChange({ ...values, [p.key]: v })}>
+              <Label className="text-xs" title={p.desc}>{p.label}{p.sensitive && " · 本次"}</Label>
+              {p.type === "bool" ? (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <Switch
+                    checked={Boolean(values[p.key] ?? p.default)}
+                    onCheckedChange={(v) => onChange({ ...values, [p.key]: v })}
+                  />
+                  <span className="text-[11px] text-muted-foreground">{Boolean(values[p.key] ?? p.default) ? "开启" : "关闭"}</span>
+                </div>
+              ) : p.type === "select" ? (
+                <Select
+                  value={String(values[p.key] ?? p.default ?? "")}
+                  onValueChange={(v) => onChange({ ...values, [p.key]: v })}
+                >
                   <SelectTrigger className="mt-1 h-8 text-xs"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(p.options || []).map((o) => (
@@ -421,6 +445,7 @@ export function FuyaoCard({
                   onChange={(e) => onChange({ ...values, [p.key]: e.target.value })}
                 />
               )}
+              {p.desc && <p className="mt-1 text-[10px] leading-snug text-muted-foreground">{p.desc}</p>}
             </div>
           ))}
         </div>
@@ -431,6 +456,33 @@ export function FuyaoCard({
         {err && (
           <div className="flex items-start gap-2 rounded-md bg-red-50 p-2.5 text-xs text-red-700">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{err}</span>
+          </div>
+        )}
+        {result && (
+          <div className="space-y-2 rounded-md border p-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary">{result.name}</Badge>
+              <Badge variant="outline">{result.asset_type}</Badge>
+              <Badge variant="outline">{resultModeLabel[result.mode] || result.mode}</Badge>
+              {result.batch && <Badge variant="outline">批量面板</Badge>}
+              <span className="text-muted-foreground">行数 {result.rows}</span>
+              <span className="text-muted-foreground">周期 {result.interval}</span>
+              {result.mode === "history" && (
+                <span className="text-muted-foreground">
+                  区间 {result.start || "最近100根"} ~ {result.end || (result.start ? "今天" : "最近100根")}
+                </span>
+              )}
+              {result.mode === "history" && result.asset_type === "a-share" && (
+                <span className="text-muted-foreground">复权 {result.adjust}</span>
+              )}
+              {result.mode === "intraday" && (
+                <span className="text-muted-foreground">阶段 {result.session} · 交易日 {result.trade_date}</span>
+              )}
+              {result.thscodes && result.thscodes.length > 1 && (
+                <span className="text-muted-foreground">代码 {result.thscodes.join(", ")}</span>
+              )}
+            </div>
+            <JsonBlock value={result} title="fuyao 行情完整输出 JSON" />
           </div>
         )}
       </CardContent>
