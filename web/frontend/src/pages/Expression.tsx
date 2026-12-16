@@ -28,6 +28,13 @@ const OP_LABELS: Record<string, string> = {
   unary: "一元", binary: "二元", rolling: "滚动", pair_rolling: "双序列",
 }
 
+/** 算子搜索匹配：名称、说明与中文类别统一判定；过滤与空状态提示共用，避免两者口径不一致。 */
+function matchesOperator(op: { name: string; desc?: string; kind?: string }, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return `${op.name} ${op.desc || ""} ${OP_LABELS[op.kind || ""] || ""}`.toLowerCase().includes(q)
+}
+
 export default function Expression() {
   const location = useLocation()
   const nav = useNavigate()
@@ -166,7 +173,7 @@ export default function Expression() {
                 <ScrollArea className="h-[380px] pr-2">
                   <div className="space-y-1">
                     {catalog?.operators
-                      .filter((op) => !opQuery.trim() || `${op.name} ${op.desc} ${OP_LABELS[op.kind] || ""}`.toLowerCase().includes(opQuery.trim().toLowerCase()))
+                      .filter((op) => matchesOperator(op, opQuery))
                       .map((op) => (
                       <button
                         key={op.name}
@@ -182,7 +189,7 @@ export default function Expression() {
                         <Badge variant="outline" className="ml-auto shrink-0 text-[9px]">{OP_LABELS[op.kind]}·{op.arity}</Badge>
                       </button>
                     ))}
-                    {(catalog?.operators || []).filter((op) => !opQuery.trim() || `${op.name} ${op.desc}`.toLowerCase().includes(opQuery.trim().toLowerCase())).length === 0 && (
+                    {(catalog?.operators || []).filter((op) => matchesOperator(op, opQuery)).length === 0 && (
                       <p className="py-6 text-center text-[11px] text-muted-foreground">没有匹配的算子</p>
                     )}
                   </div>

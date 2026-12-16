@@ -85,4 +85,26 @@ describe("Expression 页面", () => {
     fireEvent.click(screen.getByText("TsMean"))
     expect(textarea.value).toBe("Add($close,$open TsMean)")
   })
+
+  it("按中文类别搜索算子时不误报空状态", async () => {
+    ;(api.catalog as any).mockResolvedValue({
+      ...mockCatalog,
+      operators: [
+        { name: "TsMean", arity: 2, kind: "rolling", desc: "滚动均值", enabled: true },
+        { name: "Rank", arity: 1, kind: "unary", desc: "横截面排名", enabled: true },
+      ],
+    })
+    render(<MemoryRouter><Expression /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText("TsMean")).toBeInTheDocument())
+
+    const search = screen.getByLabelText("搜索算子")
+    // "滚动" 是 rolling 类别的中文标签：命中 TsMean，且不应出现「没有匹配的算子」
+    fireEvent.change(search, { target: { value: "滚动" } })
+    expect(screen.getByText("TsMean")).toBeInTheDocument()
+    expect(screen.queryByText("没有匹配的算子")).toBeNull()
+
+    // 真正无匹配时才提示空状态
+    fireEvent.change(search, { target: { value: "zzz-不存在的算子" } })
+    expect(screen.getByText("没有匹配的算子")).toBeInTheDocument()
+  })
 })

@@ -128,6 +128,8 @@ export default function Mining() {
 
   function setValue(key: string, val: any) {
     setValues((v) => ({ ...v, [key]: val }))
+    // 参数变更后旧预览命令已失效，清空避免误读为当前参数对应的命令
+    setCommand("")
   }
 
   async function dryRun() {

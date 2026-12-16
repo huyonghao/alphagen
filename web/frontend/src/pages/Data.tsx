@@ -17,6 +17,11 @@ import { JsonBlock, ParamControl, initParams } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
 import { cn } from "@/lib/utils"
 
+/** 数据口径的中文名称：single=单标的时序、cross=横截面面板、both=两者皆可，与校验卡片保持一致。 */
+const MODE_LABELS: Record<string, string> = {
+  single: "单标的", cross: "横截面", both: "两者皆可", none: "不可用",
+}
+
 type ModeReport = {
   usable: boolean
   errors: string[]
@@ -119,7 +124,10 @@ export default function Data() {
     try {
       const d = await api.validateData(name, "auto")
       setReport({ name: d.name, data: d.report })
-      if (d.report?.ok) toast.success("校验通过", `${d.name} 可用口径：${(d.report.usable_modes || []).join(", ") || "—"}`)
+      if (d.report?.ok) {
+        const modes = (d.report.usable_modes || []).map((m: string) => MODE_LABELS[m] || m).join(" / ") || "—"
+        toast.success("校验通过", `${d.name} 可用于：${modes} 挖掘`)
+      }
       else toast.error("校验未通过", `${d.name}：${d.report?.summary || "请查看校验报告"}`)
     } catch (e: any) {
       setUploadErr(e.message || "校验失败")
@@ -528,7 +536,6 @@ export function ModeBlock({ title, rep, bad }: { title: string; rep: ModeReport 
 export function ValidationCard({ name, report }: { name: string; report: ValidateReport }) {
   if (!report) return null
   const ok = !!report.ok
-  const modeLabel: Record<string, string> = { single: "单标的", cross: "横截面", both: "两者皆可", none: "不可用" }
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
@@ -540,7 +547,7 @@ export function ValidationCard({ name, report }: { name: string; report: Validat
           </div>
         </div>
         <Badge variant={ok ? "success" : "destructive"}>
-          {ok ? `推荐：${modeLabel[report.recommend] || report.recommend}` : "不可挖掘"}
+          {ok ? `推荐：${MODE_LABELS[report.recommend] || report.recommend}` : "不可挖掘"}
         </Badge>
       </CardHeader>
       <CardContent className="space-y-2.5">

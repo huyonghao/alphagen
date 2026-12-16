@@ -50,7 +50,12 @@ function KpiCard({ title, value, delta, trend, icon: Icon, color, onClick }: any
           )}
           <span className="text-muted-foreground">{trend}</span>
         </div>
-        {trend && <div className="mt-3 h-8"><MiniSpark color={color} seed={title.length} /></div>}
+        {trend && (
+          <div className="mt-3">
+            <div className="h-8" aria-hidden="true"><MiniSpark color={color} seed={title.length} /></div>
+            <p className="mt-1 text-[9px] text-muted-foreground/70">走势为示意，非真实历史</p>
+          </div>
+        )}
       </CardContent>
     </Card>
   )
