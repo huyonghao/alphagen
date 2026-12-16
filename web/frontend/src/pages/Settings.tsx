@@ -99,7 +99,7 @@ export default function Settings() {
               <CardDescription>对应 alphagen/config.py · 保存后训练自动生效，无需改源码</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {Object.entries(schema).map(([k, item]) => (
+              {Object.entries(schema).filter(([k]) => !k.startsWith("TASK_")).map(([k, item]) => (
                 <div key={k} className="space-y-1 rounded-lg border p-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-mono text-xs font-semibold">{k}</p>
@@ -135,6 +135,34 @@ export default function Settings() {
               <p className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                 <RotateCcw className="h-3 w-3" /> 修改算子集合/时间窗会改变动作空间，需重新训练生效
               </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">训练任务资源与保留策略（可编辑）</CardTitle>
+              <CardDescription>并发上限、运行时限、日志上限与历史清理；保存后立即对下一次任务生效</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {Object.entries(schema).filter(([k]) => k.startsWith("TASK_")).map(([k, item]) => (
+                <div key={k} className="space-y-1 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-xs font-semibold">{k}</p>
+                    <Badge variant="outline" className="shrink-0 text-[9px]">{item.type}</Badge>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{item.desc}</p>
+                  <Input
+                    type="number"
+                    className="h-8 font-mono text-xs"
+                    value={draft[k] ?? ""}
+                    min={item.min} max={item.max} step={item.step}
+                    onChange={(e) => setDraft({ ...draft, [k]: parseInt(e.target.value) })}
+                  />
+                </div>
+              ))}
+              {Object.keys(schema).filter((k) => k.startsWith("TASK_")).length === 0 && (
+                <p className="text-xs text-muted-foreground">暂无任务配置项。</p>
+              )}
             </CardContent>
           </Card>
 

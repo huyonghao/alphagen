@@ -1,0 +1,45 @@
+import { describe, it, expect, vi, beforeEach } from "vitest"
+import { render, screen, waitFor, fireEvent } from "@testing-library/react"
+import Settings from "./Settings"
+import { api } from "@/lib/api"
+
+vi.mock("@/lib/api", () => ({
+  api: {
+    systemStatus: vi.fn(),
+    catalog: vi.fn(),
+    getConfig: vi.fn(),
+    setConfig: vi.fn(),
+    resetConfig: vi.fn(),
+  },
+}))
+
+describe("Settings 页面", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    ;(api.systemStatus as any).mockResolvedValue({ deps: {}, device: "CPU", python: "3.15.2", stats: { saved_pools: 2, tasks: 1 }, repo_root: "/repo" })
+    ;(api.catalog as any).mockResolvedValue({ operators: [], project: { repo: "r", fork: "f", paper: "p" } })
+    ;(api.getConfig as any).mockResolvedValue({
+      schema: {
+        MAX_EXPR_LENGTH: { type: "int", default: 15, value: 15, desc: "表达式长度" },
+        TASK_MAX_CONCURRENT: { type: "int", default: 1, value: 1, desc: "并发上限" },
+        TASK_TIMEOUT_SECONDS: { type: "int", default: 21600, value: 21600, desc: "运行时限" },
+      },
+      config: { MAX_EXPR_LENGTH: 15, TASK_MAX_CONCURRENT: 1, TASK_TIMEOUT_SECONDS: 21600 },
+    })
+    ;(api.setConfig as any).mockResolvedValue({ ok: true })
+  })
+
+  it("分组展示搜索配置与任务资源配置并保存全部字段", async () => {
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("训练任务资源与保留策略（可编辑）")).toBeInTheDocument())
+    expect(screen.getByText("TASK_MAX_CONCURRENT")).toBeInTheDocument()
+    expect(screen.getByText("TASK_TIMEOUT_SECONDS")).toBeInTheDocument()
+    const row = screen.getByText("TASK_MAX_CONCURRENT").closest("div")!.parentElement!
+    const input = row.querySelector("input") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "4" } })
+    fireEvent.click(screen.getByText("保存配置"))
+    await waitFor(() => expect(api.setConfig).toHaveBeenCalledWith(expect.objectContaining({
+      TASK_MAX_CONCURRENT: 4, TASK_TIMEOUT_SECONDS: 21600, MAX_EXPR_LENGTH: 15,
+    })))
+  })
+})

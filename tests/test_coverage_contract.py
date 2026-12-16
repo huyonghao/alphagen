@@ -241,3 +241,16 @@ def test_remaining_pages_show_full_outputs():
     assert ".slice(0, 8)" not in data
     settings = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Settings.tsx").read_text(encoding="utf-8")
     assert "系统状态完整输出 JSON" in settings
+
+
+def test_settings_renders_all_runtime_config_keys():
+    from web.api import config_store
+    from web.api.catalog import CATALOG
+
+    keys = set(config_store.SCHEMA)
+    assert {"TASK_MAX_CONCURRENT", "TASK_TIMEOUT_SECONDS", "TASK_LOG_MAX_BYTES",
+            "TASK_RETENTION_DAYS", "TASK_MAX_HISTORY"} <= keys
+    assert "global_config" in CATALOG
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Settings.tsx").read_text(encoding="utf-8")
+    assert "Object.entries(schema)" in tsx, "设置页未由后端 config schema 动态渲染"
+    assert 'startsWith("TASK_")' in tsx, "设置页未分组展示任务资源配置"

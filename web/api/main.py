@@ -756,24 +756,33 @@ TASKS: Dict[str, Dict[str, Any]] = {}
 TASKS_LOCK = threading.RLock()
 
 
+def _task_setting(env_name: str, cfg_key: str, fallback: int) -> int:
+    """任务资源配置：前端运行时配置为真相源，部署级环境变量可覆盖。
+
+    环境变量显式设置时优先（便于容器部署），否则读取前端保存的 runtime_config.json；
+    非法值回退到 fallback，保证不会因配置损坏让服务不可用。
+    """
+    raw = os.getenv(env_name)
+    if raw is None or str(raw).strip() == "":
+        try:
+            raw = config_store.load_config().get(cfg_key, fallback)
+        except Exception:  # noqa: BLE001
+            raw = fallback
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return fallback
+
+
 def _task_log_limit_bytes() -> int:
     """单个训练日志的最大磁盘占用；默认 10 MiB，最小允许 1 KiB。"""
-    try:
-        return max(1024, int(os.getenv("ALPHAGEN_TASK_LOG_MAX_BYTES", str(10 * 1024 * 1024))))
-    except (TypeError, ValueError):
-        return 10 * 1024 * 1024
+    return max(1024, _task_setting("ALPHAGEN_TASK_LOG_MAX_BYTES", "TASK_LOG_MAX_BYTES", 10 * 1024 * 1024))
 
 
 def _task_retention_limits() -> tuple[int, int]:
     """历史任务保留策略：默认保留最近 30 天且最多 500 条终态任务。"""
-    try:
-        days = max(0, int(os.getenv("ALPHAGEN_TASK_RETENTION_DAYS", "30")))
-    except (TypeError, ValueError):
-        days = 30
-    try:
-        maximum = max(1, int(os.getenv("ALPHAGEN_TASK_MAX_HISTORY", "500")))
-    except (TypeError, ValueError):
-        maximum = 500
+    days = max(0, _task_setting("ALPHAGEN_TASK_RETENTION_DAYS", "TASK_RETENTION_DAYS", 30))
+    maximum = max(1, _task_setting("ALPHAGEN_TASK_MAX_HISTORY", "TASK_MAX_HISTORY", 500))
     return days, maximum
 
 
@@ -868,14 +877,8 @@ def _task_limits() -> tuple[int, int]:
 
     timeout=0 表示禁用运行时限（仅建议本地调试使用）。
     """
-    try:
-        max_concurrent = max(1, int(os.getenv("ALPHAGEN_MAX_CONCURRENT_TASKS", "1")))
-    except (TypeError, ValueError):
-        max_concurrent = 1
-    try:
-        timeout_seconds = max(0, int(os.getenv("ALPHAGEN_TASK_TIMEOUT_SECONDS", "21600")))
-    except (TypeError, ValueError):
-        timeout_seconds = 21600
+    max_concurrent = max(1, _task_setting("ALPHAGEN_MAX_CONCURRENT_TASKS", "TASK_MAX_CONCURRENT", 1))
+    timeout_seconds = max(0, _task_setting("ALPHAGEN_TASK_TIMEOUT_SECONDS", "TASK_TIMEOUT_SECONDS", 21600))
     return max_concurrent, timeout_seconds
 
 
@@ -1343,6 +1346,7 @@ def train_start(req: TrainRequest):
     }
     env_overrides = _param_env(req.method, req.params)
     max_concurrent, timeout_seconds = _task_limits()
+    task["resource_limits"] = {"max_concurrent_tasks": max_concurrent, "timeout_seconds": timeout_seconds}
     with TASKS_LOCK:
         active = _active_task_count()
         if active >= max_concurrent:
@@ -2182,7 +2186,10 @@ def knowledge_export():
 def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
     if cancel_event.is_set():
         return {"cancelled": True}
-    return backtest_run(BacktestRequest(**payload))
+    result = backtest_run(BacktestRequest(**payload))
+    if isinstance(result, dict) and result.get("ok") is False:
+        raise RuntimeError(result.get("error") or "回测任务失败")
+    return result
 
 
 def _queue_robustness_handler(payload: Dict[str, Any]):

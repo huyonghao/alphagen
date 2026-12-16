@@ -52,6 +52,32 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
                     "TSRank", "IdxMax", "IdxMin"],
         "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集44个默认全开（含 Alpha158 缺口算子）。",
     },
+    # ---- 训练任务资源与历史保留策略（原从环境变量读取，现统一由前端维护）----
+    "TASK_MAX_CONCURRENT": {
+        "type": "int", "default": 1, "min": 1, "max": 16, "step": 1,
+        "env": "AG_TASK_MAX_CONCURRENT",
+        "desc": "最多同时运行的训练任务数（queued/running 都占名额）；部署级环境变量 ALPHAGEN_MAX_CONCURRENT_TASKS 可覆盖。",
+    },
+    "TASK_TIMEOUT_SECONDS": {
+        "type": "int", "default": 21600, "min": 0, "max": 604800, "step": 60,
+        "env": "AG_TASK_TIMEOUT_SECONDS",
+        "desc": "单任务运行时限（秒），超时终止；0 表示禁用时限。部署级环境变量 ALPHAGEN_TASK_TIMEOUT_SECONDS 可覆盖。",
+    },
+    "TASK_LOG_MAX_BYTES": {
+        "type": "int", "default": 10485760, "min": 1024, "max": 1073741824, "step": 1048576,
+        "env": "AG_TASK_LOG_MAX_BYTES",
+        "desc": "单个训练任务日志磁盘上限（字节，默认 10MiB，最小 1KiB）；部署级环境变量 ALPHAGEN_TASK_LOG_MAX_BYTES 可覆盖。",
+    },
+    "TASK_RETENTION_DAYS": {
+        "type": "int", "default": 30, "min": 0, "max": 3650, "step": 1,
+        "env": "AG_TASK_RETENTION_DAYS",
+        "desc": "终态任务保留天数（0=不按时间清理）；部署级环境变量 ALPHAGEN_TASK_RETENTION_DAYS 可覆盖。",
+    },
+    "TASK_MAX_HISTORY": {
+        "type": "int", "default": 500, "min": 1, "max": 100000, "step": 50,
+        "env": "AG_TASK_MAX_HISTORY",
+        "desc": "终态任务最多保留条数；部署级环境变量 ALPHAGEN_TASK_MAX_HISTORY 可覆盖。",
+    },
 }
 
 

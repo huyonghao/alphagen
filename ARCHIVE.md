@@ -857,3 +857,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **表达式实验室参数目录化**：`catalog.evaluate_params` 补齐 `target_horizon`、`ic_period`、`max_backtrack_days`、`train_end`，前端取消硬编码输入改为动态渲染并透传；结果区新增「评估完整输出」JSON 与错误详情（含 trace）。
 - **因子池/数据/设置输出补齐**：因子池页新增交易指标卡片（总收益/年化/夏普/最大回撤）与完整输出 JSON；数据页统计项不再截断为 8 项，并附完整报告 JSON；设置页展示仓库根目录与产物统计、完整系统状态 JSON。
 - **测试**：新增训练结果解析与状态返回测试、契约测试（EvaluateRequest 字段全部被 evaluate_params 覆盖、表达式页消费、各页完整输出关键字与不截断）；前端新增 Expression/Pool/Mining 测试并更新 Data 测试。
+
+
+### 18.5 任务资源限制前移为前端可维护配置 + 队列失败语义
+
+- **配置前移**：`config_store.SCHEMA` 新增 `TASK_MAX_CONCURRENT`、`TASK_TIMEOUT_SECONDS`、`TASK_LOG_MAX_BYTES`、`TASK_RETENTION_DAYS`、`TASK_MAX_HISTORY`；`_task_limits` / `_task_log_limit_bytes` / `_task_retention_limits` 改为「前端运行时配置为真相源，部署级 ALPHAGEN_* 环境变量显式覆盖」，非法值安全回退默认。
+- **前端分组维护**：Settings 页将 `TASK_*` 配置单独成卡「训练任务资源与保留策略（可编辑）」，由 `/api/config` schema 动态渲染并随保存提交；`train_start` 将 `resource_limits` 写入任务快照，挖掘页 `TaskOutput` 展示并发上限与运行时限。
+- **队列失败语义**：`backtest` 异步任务处理器在引擎返回 `ok=false` 时抛出异常，使任务状态正确标记为 `failed` 并携带错误信息，而不是 succeeded 但内含错误字典。
+- **测试**：新增配置驱动任务限制测试（含环境变量覆盖优先级）、队列回测失败测试、设置页 schema 渲染契约测试与前端 Settings 保存测试。

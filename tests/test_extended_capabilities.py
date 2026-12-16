@@ -659,3 +659,45 @@ def test_train_result_json_line_is_captured():
         assert M.train_status("t_fake")["result"] == {"best_ic": 0.1}
     finally:
         M.TASKS.pop("t_fake", None)
+
+
+def test_task_resource_limits_configurable_from_frontend(tmp_path, monkeypatch):
+    from web.api import config_store
+    from web.api import main as M
+
+    monkeypatch.setattr(config_store, "STORE_PATH", tmp_path / "runtime_config.json")
+    for env in ("ALPHAGEN_MAX_CONCURRENT_TASKS", "ALPHAGEN_TASK_TIMEOUT_SECONDS",
+                "ALPHAGEN_TASK_LOG_MAX_BYTES", "ALPHAGEN_TASK_RETENTION_DAYS",
+                "ALPHAGEN_TASK_MAX_HISTORY"):
+        monkeypatch.delenv(env, raising=False)
+    assert M._task_limits() == (1, 21600)
+    config_store.save_config({
+        "TASK_MAX_CONCURRENT": 3,
+        "TASK_TIMEOUT_SECONDS": 120,
+        "TASK_LOG_MAX_BYTES": 4096,
+        "TASK_RETENTION_DAYS": 7,
+        "TASK_MAX_HISTORY": 20,
+    })
+    assert M._task_limits() == (3, 120)
+    assert M._task_log_limit_bytes() == 4096
+    assert M._task_retention_limits() == (7, 20)
+    # 部署级环境变量仍可覆盖前端配置
+    monkeypatch.setenv("ALPHAGEN_MAX_CONCURRENT_TASKS", "2")
+    assert M._task_limits()[0] == 2
+    # catalog.global_config 暴露全部任务配置键供前端渲染
+    from web.api.catalog import CATALOG
+    keys = set(config_store.schema_for_catalog())
+    assert {"TASK_MAX_CONCURRENT", "TASK_TIMEOUT_SECONDS", "TASK_LOG_MAX_BYTES",
+            "TASK_RETENTION_DAYS", "TASK_MAX_HISTORY"} <= keys
+
+
+def test_queue_backtest_handler_fails_on_engine_error():
+    from web.api.main import _queue_backtest_handler
+    import threading
+    import pytest
+
+    with pytest.raises(RuntimeError):
+        _queue_backtest_handler(
+            {"params": {"cost_model": "bad"}, "expression": "", "data": ""},
+            threading.Event(),
+        )

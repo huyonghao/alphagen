@@ -474,6 +474,8 @@ export function TaskOutput({ detail }: { detail: any }) {
     ["超时标记", detail.timed_out ? `是（${detail.timeout_seconds ?? "?"}s）` : "否"],
     ["日志截断", detail.log_truncated ? "是" : "否"],
     ["日志字节数", detail.log_bytes ?? "—"],
+    ["并发上限", detail.resource_limits?.max_concurrent_tasks ?? "—"],
+    ["运行时限(s)", detail.resource_limits?.timeout_seconds ?? "—"],
   ]
   const result = detail.result
   return (
