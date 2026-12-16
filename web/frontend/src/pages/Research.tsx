@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import { ShieldCheck, Database, BookOpen, Cpu, ListChecks, RefreshCw, Play, Trash2, Download, Save, Search, FileText } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -12,6 +13,7 @@ import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { initParams, ParamControl, ParamsGrid, JsonBlock } from "@/components/ParamControls"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { toast } from "@/components/Toast"
+import { usePersistentState } from "@/lib/usePersistentState"
 
 function sampleReturns(): number[][] {
   const out: number[][] = []
@@ -28,7 +30,10 @@ function sampleReturns(): number[][] {
 }
 
 export default function Research() {
+  const location = useLocation()
+  const nav = useNavigate()
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
+  const [tab, setTab] = usePersistentState<string>("research.tab", "robust")
   const [error, setError] = React.useState("")
   // 二次确认：记录待执行的破坏性操作
   const [confirm, setConfirm] = React.useState<null | {
@@ -95,6 +100,20 @@ export default function Research() {
   const [queueCfg, setQueueCfg] = React.useState<Record<string, any>>({})
   const [queue, setQueue] = React.useState<any>(null)
   const [jobDetail, setJobDetail] = React.useState<any>(null)
+
+  // 支持从表达式实验室收藏表达式：切到知识库并预填表单
+  React.useEffect(() => {
+    const st = location.state as { kb?: { name?: string; expression?: string } } | null
+    if (st?.kb) {
+      setTab("kb")
+      setKbForm((f) => ({
+        ...f,
+        name: st.kb?.name ?? f.name,
+        expression: st.kb?.expression ?? f.expression,
+      }))
+      nav(location.pathname, { replace: true, state: null })
+    }
+  }, [location.state, location.pathname, nav, setTab])
 
   const loadKnowledge = React.useCallback(async () => {
     const limit = kbCfg.limit ?? 200
@@ -250,7 +269,7 @@ export default function Research() {
           }
         }}
       />
-      <Tabs defaultValue="robust">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex-wrap">
           <TabsTrigger value="robust"><ShieldCheck className="mr-1 h-4 w-4" />稳健性检验</TabsTrigger>
           <TabsTrigger value="exec"><Cpu className="mr-1 h-4 w-4" />市场与撮合</TabsTrigger>

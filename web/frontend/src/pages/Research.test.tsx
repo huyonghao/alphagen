@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor, fireEvent } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
 import Research from "./Research"
 import { api } from "@/lib/api"
 
@@ -109,11 +110,12 @@ function setupMocks() {
 describe("Research 页面", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     setupMocks()
   })
 
   it("渲染稳健性页并调用初始接口", async () => {
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     expect(screen.getByText("PBO / Deflated Sharpe Ratio")).toBeInTheDocument()
     await waitFor(() => expect(api.markets).toHaveBeenCalled())
     expect(api.knowledgeList).toHaveBeenCalled()
@@ -128,7 +130,7 @@ describe("Research 页面", () => {
         dsr: { deflated_sharpe: 0.91, significant: false, sharpe: 1.2, expected_max_sharpe: 0.8, haircut: 0.4, skew: 0, kurtosis: 3 },
       },
     })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("多重检验次数")).toBeInTheDocument())
     fireEvent.click(screen.getByText("填入示例收益"))
     const textarea = document.querySelector("textarea") as HTMLTextAreaElement
@@ -144,7 +146,7 @@ describe("Research 页面", () => {
 
   it("知识库新增调用接口并刷新列表", async () => {
     ;(api.knowledgeAdd as any).mockResolvedValue({ item: { id: "k1" } })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     fireEvent.mouseDown(screen.getByText("因子知识库"))
     fireEvent.click(screen.getByText("因子知识库"))
     await waitFor(() => expect(screen.getByText("新增因子条目")).toBeInTheDocument())
@@ -157,7 +159,7 @@ describe("Research 页面", () => {
 
   it("队列页展示任务并支持提交异步任务", async () => {
     ;(api.queueSubmit as any).mockResolvedValue({ job: { id: "j2" } })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     fireEvent.mouseDown(screen.getByText("异步队列"))
     fireEvent.click(screen.getByText("异步队列"))
     await waitFor(() => expect(screen.getByText("job1")).toBeInTheDocument())
@@ -167,7 +169,7 @@ describe("Research 页面", () => {
 
   it("队列提交 backtest 任务时带完整默认参数 payload", async () => {
     ;(api.queueSubmit as any).mockResolvedValue({ job: { id: "j3" } })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("异步队列")).toBeInTheDocument())
     fireEvent.mouseDown(screen.getByText("异步队列"))
     fireEvent.click(screen.getByText("异步队列"))
@@ -184,7 +186,7 @@ describe("Research 页面", () => {
   })
 
   it("实验追踪页展示实验列表与详情", async () => {
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     fireEvent.mouseDown(screen.getByText("实验追踪"))
     fireEvent.click(screen.getByText("实验追踪"))
     await waitFor(() => expect(screen.getByText("20191231/run_a")).toBeInTheDocument())
@@ -197,7 +199,7 @@ describe("Research 页面", () => {
   it("支持维护市场规则并调用更新/重置接口", async () => {
     ;(api.marketsUpdate as any).mockResolvedValue({ ok: true, items: [] })
     ;(api.marketsReset as any).mockResolvedValue({ ok: true, items: [] })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("填入示例收益")).toBeInTheDocument())
     fireEvent.mouseDown(screen.getByText("市场与撮合"))
     fireEvent.click(screen.getByText("市场与撮合"))
@@ -219,7 +221,7 @@ describe("Research 页面", () => {
     ;(api.executionSimulate as any).mockResolvedValue({
       result: { fills: [], summary: { n_fills: 1, n_orders: 1, notional: 1000, total_fees: 5, impact_cost: 0, slippage_cost: 0.2, fill_ratio: 1 }, market: "CN" },
     })
-    render(<Research />)
+    render(<MemoryRouter><Research /></MemoryRouter>)
     fireEvent.mouseDown(screen.getByText("市场与撮合"))
     fireEvent.click(screen.getByText("市场与撮合"))
     await waitFor(() => expect(screen.getByText("撮合模拟")).toBeInTheDocument())
@@ -231,5 +233,16 @@ describe("Research 页面", () => {
       config: expect.objectContaining({ allow_partial: true, impact_eta: 0, market: "CN" }),
     }))
     await waitFor(() => expect(screen.getByText(/成交 1\/1/)).toBeInTheDocument())
+  })
+
+  it("从表达式页收藏：切换到知识库并预填表达式", async () => {
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/research", state: { kb: { name: "动量因子", expression: "Sub($close,$open)" } } }]}>
+        <Research />
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(screen.getByText("新增因子条目")).toBeInTheDocument())
+    expect((screen.getByPlaceholderText("因子名称") as HTMLInputElement).value).toBe("动量因子")
+    expect((screen.getByPlaceholderText(/^表达式/) as HTMLInputElement).value).toBe("Sub($close,$open)")
   })
 })

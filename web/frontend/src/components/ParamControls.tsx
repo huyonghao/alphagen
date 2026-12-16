@@ -5,6 +5,8 @@ import { Switch } from "@/components/ui/switch"
 import { Slider } from "@/components/ui/slider"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import type { ParamDef } from "@/lib/api"
+import { Check, Copy } from "lucide-react"
+import { toast } from "@/components/Toast"
 
 /** 把 catalog 参数列表初始化为默认值表单。 */
 export function initParams(list: ParamDef[] | undefined): Record<string, any> {
@@ -25,12 +27,13 @@ type ParamControlProps = {
  * 页面不再硬编码参数控件与默认值，后端新增参数即可自动出现在前端。
  */
 export function ParamControl({ param, value, onChange, files = [] }: ParamControlProps) {
+  const id = React.useId()
   if (param.type === "bool") {
     return (
       <div>
-        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
         <div className="mt-1 flex items-center gap-2">
-          <Switch checked={Boolean(value)} onCheckedChange={onChange} />
+          <Switch id={id} checked={Boolean(value)} onCheckedChange={onChange} />
           <span className="text-[11px] text-muted-foreground">{value ? "开启" : "关闭"}</span>
         </div>
       </div>
@@ -39,8 +42,9 @@ export function ParamControl({ param, value, onChange, files = [] }: ParamContro
   if (param.type === "select") {
     return (
       <div>
-        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
         <select
+          id={id}
           className="mt-1 block h-8 w-full rounded-md border bg-background px-2 text-xs"
           value={String(value ?? param.default ?? "")}
           onChange={(e) => onChange(e.target.value)}
@@ -55,9 +59,10 @@ export function ParamControl({ param, value, onChange, files = [] }: ParamContro
   if (param.type === "datafile") {
     return (
       <div>
-        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
         <div className="mt-1 space-y-1">
           <Input
+            id={id}
             className="h-8 text-xs font-mono"
             placeholder="选择或输入数据文件路径"
             value={value || ""}
@@ -81,7 +86,7 @@ export function ParamControl({ param, value, onChange, files = [] }: ParamContro
     if (isStep && param.type === "float") {
       return (
         <div>
-          <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+          <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
           <div className="mt-1 flex items-center gap-3">
             <Slider
               value={[value ?? param.default]}
@@ -96,8 +101,9 @@ export function ParamControl({ param, value, onChange, files = [] }: ParamContro
     }
     return (
       <div>
-        <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+        <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
         <Input
+          id={id}
           className="mt-1 h-8 w-28 text-xs"
           type="number"
           min={param.min}
@@ -113,8 +119,9 @@ export function ParamControl({ param, value, onChange, files = [] }: ParamContro
   }
   return (
     <div>
-      <Label className="text-[11px]" title={param.desc}>{param.label}</Label>
+      <Label htmlFor={id} className="text-[11px]" title={param.desc}>{param.label}</Label>
       <Input
+        id={id}
         className="mt-1 h-8 w-40 text-xs font-mono"
         type={param.sensitive ? "password" : "text"}
         value={String(value ?? "")}
@@ -154,11 +161,32 @@ export function JsonBlock({ value, title = "完整输出 JSON", className }: {
   title?: string
   className?: string
 }) {
+  const [copied, setCopied] = React.useState(false)
   if (value == null) return null
+  const text = JSON.stringify(value, null, 2)
+  const copy = (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    navigator.clipboard?.writeText(text)
+    setCopied(true)
+    toast.success("已复制 JSON")
+    window.setTimeout(() => setCopied(false), 1500)
+  }
   return (
     <details className={className ?? "rounded-md bg-muted/30 p-2"}>
-      <summary className="cursor-pointer text-[11px] text-muted-foreground">{title}</summary>
-      <pre className="mt-1 max-h-72 overflow-auto font-mono text-[11px]">{JSON.stringify(value, null, 2)}</pre>
+      <summary className="flex cursor-pointer items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <span>{title}</span>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={`复制 ${title}`}
+          title="复制 JSON"
+          className="rounded p-0.5 transition-colors hover:bg-black/5 hover:text-foreground"
+        >
+          {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+        </button>
+      </summary>
+      <pre className="mt-1 max-h-72 overflow-auto font-mono text-[11px]">{text}</pre>
     </details>
   )
 }

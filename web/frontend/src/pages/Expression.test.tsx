@@ -30,6 +30,7 @@ const mockCatalog = {
 describe("Expression 页面", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     ;(api.catalog as any).mockResolvedValue(mockCatalog)
     ;(api.dataList as any).mockResolvedValue({ items: [] })
     ;(api.parse as any).mockResolvedValue({ ok: true, expression: "Close" })

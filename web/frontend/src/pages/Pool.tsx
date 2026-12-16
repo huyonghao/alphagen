@@ -9,12 +9,13 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { api } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
+import { usePersistentState } from "@/lib/usePersistentState"
 import { pnlColorClass } from "@/lib/utils"
 
 export default function Pool() {
   const nav = useNavigate()
   const [pools, setPools] = React.useState<any[]>([])
-  const [selected, setSelected] = React.useState<string>("")
+  const [selected, setSelected] = usePersistentState<string>("pool.selected", "")
   const [detail, setDetail] = React.useState<any>(null)
   const [loading, setLoading] = React.useState(false)
   const [listLoading, setListLoading] = React.useState(true)

@@ -11,6 +11,7 @@ vi.mock("@/lib/api", () => ({
 describe("Pool 页面", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     ;(api.poolList as any).mockResolvedValue({
       items: [{ path: "demo_pool.json", name: "demo_pool.json", size: 2, best_ic: 0.08, total_return: 0.12, max_drawdown: -0.05, demo: true }],
     })

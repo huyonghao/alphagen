@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import { LineChart as LineChartIcon, Play, Loader2, TrendingUp, TrendingDown, Activity, Target } from "lucide-react"
 import { Area, Line, ComposedChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
@@ -11,14 +12,17 @@ import { Textarea } from "@/components/ui/textarea"
 import { api, type Catalog } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
+import { usePersistentState } from "@/lib/usePersistentState"
 import { pnlColorHex } from "@/lib/utils"
 
 export default function Backtest() {
+  const location = useLocation()
+  const nav = useNavigate()
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
-  const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
-  const [dataFile, setDataFile] = React.useState("")
+  const [expr, setExpr] = usePersistentState<string>("backtest.expr", "Sub(Div(Ref($close,20),$close),1)")
+  const [dataFile, setDataFile] = usePersistentState<string>("backtest.dataFile", "")
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
-  const [params, setParams] = React.useState<Record<string, any>>({})
+  const [params, setParams] = usePersistentState<Record<string, any>>("backtest.params", {})
   const [result, setResult] = React.useState<any>(null)
   const [busy, setBusy] = React.useState(false)
 
@@ -26,11 +30,21 @@ export default function Backtest() {
     api.catalog().then((c) => {
       setCatalog(c)
       const p: Record<string, any> = {}
-      c.backtest_params.forEach((x: any) => { p[x.key] = x.default })
+      c.backtest_params.forEach((x: any) => { p[x.key] = params[x.key] !== undefined ? params[x.key] : x.default })
       setParams(p)
-    }).catch(() => {})
+    }).catch((e) => toast.error("目录加载失败", e?.message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
+
+  // 支持从表达式实验室 / 命令面板带入表达式
+  React.useEffect(() => {
+    const st = location.state as { expression?: string } | null
+    if (st?.expression) {
+      setExpr(st.expression)
+      nav(location.pathname, { replace: true, state: null })
+    }
+  }, [location.state, location.pathname, nav, setExpr])
 
   const data = React.useMemo(() => {
     const eq = result?.equity || []

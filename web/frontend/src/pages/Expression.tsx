@@ -19,6 +19,7 @@ import { cn } from "@/lib/utils"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
+import { usePersistentState } from "@/lib/usePersistentState"
 
 const OP_COLORS: Record<string, string> = {
   unary: "#7c3aed", binary: "#2563eb", rolling: "#0891b2", pair_rolling: "#ea580c",
@@ -31,9 +32,9 @@ export default function Expression() {
   const location = useLocation()
   const nav = useNavigate()
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
-  const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
-  const [evalCfg, setEvalCfg] = React.useState<Record<string, any>>({})
-  const [dataFile, setDataFile] = React.useState("")
+  const [expr, setExpr] = usePersistentState<string>("expression.expr", "Sub(Div(Ref($close,20),$close),1)")
+  const [evalCfg, setEvalCfg] = usePersistentState<Record<string, any>>("expression.evalCfg", {})
+  const [dataFile, setDataFile] = usePersistentState<string>("expression.dataFile", "")
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [parseState, setParseState] = React.useState<{ ok: boolean; msg: string } | null>(null)
   const [result, setResult] = React.useState<any>(null)
@@ -44,9 +45,12 @@ export default function Expression() {
     api.catalog().then((c) => {
       setCatalog(c)
       const cfg: Record<string, any> = {}
-      ;(c.evaluate_params || []).forEach((p: ParamDef) => { cfg[p.key] = p.default })
+      ;(c.evaluate_params || []).forEach((p: ParamDef) => {
+        cfg[p.key] = evalCfg[p.key] !== undefined ? evalCfg[p.key] : p.default
+      })
       setEvalCfg(cfg)
-    }).catch(() => {})
+    }).catch((e) => toast.error("目录加载失败", e?.message))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
 
@@ -263,6 +267,18 @@ export default function Expression() {
               <MetricCard title="IC" value={result.ic} color="#2563eb" icon={TrendingUp} hint="因子与未来收益相关系数" />
               <MetricCard title="Rank IC" value={result.rank_ic} color="#7c3aed" icon={Activity} hint="秩相关，抗异常值" />
               <MetricCard title="ICIR" value={result.icir} color="#0891b2" icon={Sigma} hint="IC 均值/标准差" />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => nav("/backtest", { state: { expression: expr } })}>
+                <TrendingUp className="mr-1 h-3.5 w-3.5" /> 用此表达式回测
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => nav("/research", { state: { kb: { expression: expr, name: expr.slice(0, 40) } } })}
+              >
+                <Braces className="mr-1 h-3.5 w-3.5" /> 收藏到知识库
+              </Button>
             </div>
             <Card>
               <CardHeader>

@@ -16,6 +16,7 @@ import { api, type Catalog, type MethodDef } from "@/lib/api"
 import { ParamControl, JsonBlock } from "@/components/ParamControls"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { toast } from "@/components/Toast"
+import { usePersistentState } from "@/lib/usePersistentState"
 
 const STATUS: Record<string, { label: string; variant: any }> = {
   done: { label: "已完成", variant: "success" },
@@ -28,8 +29,8 @@ const STATUS: Record<string, { label: string; variant: any }> = {
 
 export default function Mining() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
-  const [methodKey, setMethodKey] = React.useState("single_asset_rl")
-  const [values, setValues] = React.useState<Record<string, any>>({})
+  const [methodKey, setMethodKey] = usePersistentState<string>("mining.method", "single_asset_rl")
+  const [values, setValues] = usePersistentState<Record<string, any>>("mining.values", {})
   const [command, setCommand] = React.useState("")
   const [tasks, setTasks] = React.useState<any[]>([])
   const [activeTask, setActiveTask] = React.useState<string | null>(null)
@@ -37,16 +38,28 @@ export default function Mining() {
   const [starting, setStarting] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
-  const [showAdvanced, setShowAdvanced] = React.useState(false)
+  const [showAdvanced, setShowAdvanced] = usePersistentState<boolean>("mining.showAdvanced", false)
   const [confirmStop, setConfirmStop] = React.useState(false)
   const prevStatusRef = React.useRef<string | null>(null)
 
   const method = catalog?.methods.find((m) => m.key === methodKey)
 
   React.useEffect(() => {
-    api.catalog().then((c) => { setCatalog(c); initValues(c.methods[0]) }).catch((e) => toast.error("目录加载失败", e?.message))
+    api.catalog().then((c) => {
+      setCatalog(c)
+      // 还原上次选择的方法与参数草稿；已不存在的键回退到默认值
+      const restoredKey = c.methods.some((m: MethodDef) => m.key === methodKey) ? methodKey : c.methods[0]?.key
+      if (restoredKey) {
+        setMethodKey(restoredKey)
+        const m: MethodDef = c.methods.find((x: MethodDef) => x.key === restoredKey) || c.methods[0]
+        const merged: Record<string, any> = {}
+        m.params.forEach((p: any) => { merged[p.key] = values[p.key] !== undefined ? values[p.key] : p.default })
+        setValues(merged)
+      }
+    }).catch((e) => toast.error("目录加载失败", e?.message))
     refreshTasks()
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // 轮询活动任务：仅在运行中/排队中持续轮询，结束后停止并提示
