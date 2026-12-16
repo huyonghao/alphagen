@@ -9,6 +9,7 @@ AlphaGen Studio — FastAPI 后端
 import os
 import sys
 import json
+import math
 import uuid
 import hmac
 import time
@@ -58,7 +59,37 @@ from web.api.training import (
 # 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
 config_store.apply_to_env()
 
-app = FastAPI(title="AlphaGen Studio API", version="1.0.0")
+def _json_safe(value: Any) -> Any:
+    """递归把非有限浮点（NaN/±Inf）与 numpy 标量转成 JSON 合规值。
+
+    starlette 的 JSONResponse 用 json.dumps(allow_nan=False)，遇到 NaN/Inf 会抛
+    ValueError 导致整个请求 500。计算型端点（回测/稳健性/撮合）在极端数据下可能
+    产生非有限值，统一在这里净化为 None（前端按「—」展示），既保证响应可用，
+    也符合「不编造数值」的数据真实性铁律。
+    """
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    # numpy 数值标量（np.float64 等）经 .item() 归一为 Python 类型后再净化
+    if hasattr(value, "item") and not isinstance(value, (str, bytes)):
+        try:
+            return _json_safe(value.item())
+        except (ValueError, TypeError):
+            return None
+    return value
+
+
+class SafeJSONResponse(JSONResponse):
+    """全局默认响应类：序列化前净化非有限浮点，杜绝计算端点偶发 500。"""
+
+    def render(self, content: Any) -> bytes:
+        return super().render(_json_safe(content))
+
+
+app = FastAPI(title="AlphaGen Studio API", version="1.0.0", default_response_class=SafeJSONResponse)
 
 
 @app.middleware("http")
@@ -335,8 +366,12 @@ def _fmt_num(x, nd=4):
     try:
         if x is None:
             return None
-        return round(float(x), nd)
-    except Exception:
+        value = float(x)
+        # 非有限值（NaN/±Inf）不可 JSON 序列化，且不代表真实指标，统一返回 None（前端显示「—」）
+        if not math.isfinite(value):
+            return None
+        return round(value, nd)
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
