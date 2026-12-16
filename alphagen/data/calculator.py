@@ -139,13 +139,28 @@ class TensorAlphaCalculator(AlphaCalculator):
             target = self.target
             return self._calc_IC(value, target), self._calc_rIC(value, target)
         
+    @staticmethod
+    def _safe_icir(series: Tensor) -> Tuple[float, float]:
+        """返回 (均值, ICIR)；剔除极端输入下的非有限 IC，并对零方差做尺度下限截断。
+
+        逐日 IC 恒定时 std 仅是浮点噪声（float32 ~1e-8、float64 ~1e-16），
+        直接相除会产出千万级虚假 ICIR；全 0 时 std==0 得 nan。两种都会污染下游
+        的因子选择。用 1e-6 作尺度下限：真实 IC 序列(std 通常 >1e-3)不受影响，
+        而恒定序列被判为无区分度，ICIR 记 0。口径同 MeanStdAlphaPool。
+        """
+        clean = series[torch.isfinite(series)]
+        if clean.numel() == 0:
+            return 0.0, 0.0
+        mean = clean.mean().item()
+        std = clean.std().item()
+        icir = mean / std if std > 1e-6 else 0.0
+        return mean, icir
+
     def calc_pool_all_ret_with_ir(self, exprs: Sequence[Expression], weights: Sequence[float]) -> Tuple[float, float, float, float]:
         "Returns IC, ICIR, Rank IC, Rank ICIR"
         with torch.no_grad():
             value = self.make_ensemble_alpha(exprs, weights)
             target = self.target
-            ics = batch_pearsonr(value, target)
-            rics = batch_spearmanr(value, target)
-            ic_mean, ic_std = ics.mean().item(), ics.std().item()
-            ric_mean, ric_std = rics.mean().item(), rics.std().item()
-            return ic_mean, ic_mean / ic_std, ric_mean, ric_mean / ric_std
+            ic_mean, ic_ir = self._safe_icir(batch_pearsonr(value, target))
+            ric_mean, ric_ir = self._safe_icir(batch_spearmanr(value, target))
+            return ic_mean, ic_ir, ric_mean, ric_ir

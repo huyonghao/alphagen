@@ -111,7 +111,13 @@ class LinearAlphaPool(AlphaPoolBase, metaclass=ABCMeta):
         self._failure_cache = set()
         new_ic_ret, new_obj = self.calculate_ic_and_objective()
         self._maybe_update_best(new_ic_ret, new_obj)
-        return new_obj
+        # reward 必须有限：Inf 会被 RL 当成「超级好因子」强化错误方向，
+        # NaN 会污染策略梯度。与入池失败(return 0.)及 engine.evaluate 异常兜底口径一致。
+        try:
+            obj_f = float(new_obj)
+        except (TypeError, ValueError):
+            return 0.
+        return obj_f if math.isfinite(obj_f) else 0.
 
     def force_load_exprs(self, exprs: List[Expression], weights: Optional[List[float]] = None) -> None:
         self._failure_cache = set()
@@ -156,10 +162,23 @@ class LinearAlphaPool(AlphaPoolBase, metaclass=ABCMeta):
         "Get the main optimization objective, return None for the default (ensemble IC)."
 
     def _maybe_update_best(self, ic: float, obj: float) -> bool:
-        if obj <= self.best_obj:
+        # 非有限 objective 绝不参与「最优」比较：
+        #   - obj=inf 会让 best_obj 永久变成 inf，之后所有正常因子 obj<=inf 恒真，
+        #     导致挖掘再也选不出更优因子（best_obj 被毒化）；
+        #   - obj=nan 时任何 <= 比较都为 False，同样污染 best_obj 与 best_ic_ret。
+        # ICIR 目标在逐日 IC 方差趋零时会产生 ±inf/nan（见 _calc_obj_impl），
+        # 这里作为最后一道防线统一拦截，且 best_ic_ret 也要求有限，避免展示非真实值。
+        try:
+            obj_f = float(obj)
+            ic_f = float(ic)
+        except (TypeError, ValueError):
             return False
-        self.best_obj = obj
-        self.best_ic_ret = ic
+        if not (math.isfinite(obj_f) and math.isfinite(ic_f)):
+            return False
+        if obj_f <= self.best_obj:
+            return False
+        self.best_obj = obj_f
+        self.best_ic_ret = ic_f
         return True
 
     @abstractmethod
@@ -403,11 +422,21 @@ class MeanStdAlphaPool(LinearAlphaPool):
         target_value = self.calculator.target
         weighted = (weights[:, None, None] * alpha_values).sum(dim=0)
         ics = batch_pearsonr(weighted, target_value)
+        # 极端输入（全 NaN 行、常量信号）下 batch_pearsonr 仍可能返回非有限 IC；
+        # 先剔除，避免污染均值/标准差。这与 calculator 层的净化构成双保险。
+        ics = ics[torch.isfinite(ics)]
+        if ics.numel() == 0:
+            return torch.zeros((), dtype=alpha_values.dtype, device=alpha_values.device)
         mean, std = ics.mean(), ics.std()
         if self._lcb_beta is not None:
             return mean - self._lcb_beta * std
-        else:
-            return mean / std
+        # ICIR = mean/std。std→0（逐日 IC 恒定）时分母是浮点噪声（float32 ~1e-8），
+        # 直接相除会产出千万级虚假 ICIR；std==0 时更是 nan。二者都会经
+        # _maybe_update_best 毒化 best_obj。用 1e-6 作尺度下限：真实 IC 序列
+        # (std 通常 >1e-3)不受影响，恒定序列被判无区分度、ICIR 记 0。
+        # 口径同 TensorAlphaCalculator._safe_icir。
+        safe_std = std.clamp_min(1e-6)
+        return torch.where(std > 1e-6, mean / safe_std, torch.zeros_like(mean))
 
     def optimize(self, lr: float = 5e-4, max_steps: int = 10000, tolerance: int = 500) -> np.ndarray:
         alpha_values = torch.stack(self._extra_info[:self.size])    # type: ignore | shape: n * days * stocks
