@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
+import sys
 import threading
 import time
 import traceback
@@ -32,6 +34,14 @@ class QueueFullError(RuntimeError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+_ABS_PATH_RE = re.compile(r"(?<![\w:])/(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+")
+
+
+def _scrub_error_text(text: str) -> str:
+    """去掉错误文本里的服务器绝对路径，只保留末级文件名。"""
+    return _ABS_PATH_RE.sub(lambda m: m.group(0).rsplit("/", 1)[-1], str(text))
 
 
 class PersistentTaskQueue:
@@ -206,7 +216,12 @@ class PersistentTaskQueue:
                 else:
                     result = handler(payload)
             except Exception as ex:
-                error = f"{type(ex).__name__}: {ex}\n{traceback.format_exc()[-600:]}"
+                tb = traceback.format_exc()
+                # 完整堆栈只写服务端日志；响应默认只返回脱敏后的错误摘要，防泄漏服务器路径
+                print(f"[queue] job {job_id} failed:\n{tb}", file=sys.stderr)
+                error = _scrub_error_text(f"{type(ex).__name__}: {ex}")
+                if os.getenv("ALPHAGEN_DEBUG", "").strip().lower() in ("1", "true", "yes", "on"):
+                    error = f"{error}\n{_scrub_error_text(tb[-600:])}"
             with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None:

@@ -1,0 +1,209 @@
+"""生产加固回归：数据目录临时文件隔离、原子写盘、请求体上限、响应头与队列错误脱敏。
+
+覆盖本轮审查后补齐的边界：
+  1) 数据列表/预览忽略隐藏文件与上传临时文件，避免半成品和 stat 竞态；
+  2) 上传拒绝非法/隐藏/保留前缀文件名；
+  3) 数据集写入使用唯一临时名原子替换，失败不破坏已有文件；
+  4) 预览 rows 与队列 limit 有界，生成接口非法日期返回 400，存储配额覆盖治理/下载类写入；
+  5) JSON 请求体超限返回 413；静态资源与 API 响应带安全/缓存响应头；
+  6) 队列错误默认脱敏（不含堆栈与绝对路径），ALPHAGEN_DEBUG=1 才附带堆栈；
+  7) 队列稳健性 handler 复用 HTTP 同一套请求模型校验。
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import csv_bytes, make_ohlcv
+from web.api import main as M
+from web.api.paths import save_frame, write_dataset
+from web.api.task_queue import PersistentTaskQueue
+
+client = TestClient(M.app)
+
+
+@pytest.fixture
+def dirs(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    demo = tmp_path / "demo"
+    data = tmp_path / "data"
+    for d in (out, demo, data):
+        d.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(M, "OUT_DIR", out)
+    monkeypatch.setattr(M, "DEMO_DIR", demo)
+    monkeypatch.setattr(M, "DATA_DIR", data)
+    return out, demo, data
+
+
+def test_data_list_ignores_hidden_and_uploading_temp_files(dirs):
+    _, demo, data = dirs
+    df = make_ohlcv(n=120)
+    (data / "real.csv").write_bytes(csv_bytes(df))
+    (data / "__uploading__abc__half.csv").write_bytes(b"date,close\n")
+    (data / ".hidden.csv").write_bytes(b"date,close\n")
+    (demo / "demo_ohlcv.csv").write_bytes(csv_bytes(df))
+
+    r = client.get("/api/data/list")
+    assert r.status_code == 200
+    names = {it["name"] for it in r.json()["items"]}
+    assert "real.csv" in names and "demo_ohlcv.csv" in names
+    assert "__uploading__abc__half.csv" not in names
+    assert ".hidden.csv" not in names
+
+    # 上传中的临时文件不能通过预览/校验接口被读取
+    assert client.get("/api/data/preview", params={"name": "__uploading__abc__half.csv"}).status_code == 404
+    assert client.get("/api/data/preview", params={"name": ".hidden.csv"}).status_code in (403, 404)
+
+
+def test_upload_rejects_reserved_filenames(dirs):
+    _, _, data = dirs
+    payload = csv_bytes(make_ohlcv(n=120))
+    for bad in ("__uploading__x.csv", ".hidden.csv", ".."):
+        r = client.post("/api/data/upload", files={"file": (bad, payload, "text/csv")})
+        assert r.status_code == 400, (bad, r.status_code, r.text)
+    assert not [p for p in data.iterdir() if p.name.startswith("__uploading__")]
+
+
+def test_write_dataset_atomic_and_rejects_unsafe_names(tmp_path):
+    import pandas as pd
+
+    df = make_ohlcv(n=30)
+    name = write_dataset(df, "sample", fmt="csv", data_dir=tmp_path)
+    assert name == "sample.csv"
+    assert (tmp_path / name).exists()
+    assert not list(tmp_path.glob("*.tmp*"))
+
+    for bad in ("..", ".hidden.csv", "__uploading__a.csv"):
+        with pytest.raises(ValueError):
+            write_dataset(df, bad, data_dir=tmp_path)
+        with pytest.raises(ValueError):
+            save_frame(df, bad, "stem", data_dir=tmp_path)
+    # 带路径分隔符的文件名只取末级文件名，不会写到目标目录之外
+    escaped = write_dataset(df, "../evil.csv", data_dir=tmp_path)
+    assert escaped == "evil.csv"
+    assert (tmp_path / "evil.csv").exists()
+    assert not (tmp_path.parent / "evil.csv").exists()
+
+    # 覆盖写入中途失败：旧文件保持完整，临时文件被清理
+    existing = tmp_path / "keep.csv"
+    existing.write_text("old-content", encoding="utf-8")
+
+    class BrokenFrame:
+        def to_csv(self, *_args, **_kwargs):
+            raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        write_dataset(BrokenFrame(), "keep.csv", fmt="csv", data_dir=tmp_path)
+    assert existing.read_text(encoding="utf-8") == "old-content"
+    assert not list(tmp_path.glob(".keep.*.tmp*"))
+
+
+def test_preview_rows_bounded_and_generate_invalid_date(dirs, monkeypatch):
+    _, _, data = dirs
+    (data / "demo.csv").write_bytes(csv_bytes(make_ohlcv(n=120)))
+    assert client.get("/api/data/preview", params={"name": "demo.csv", "rows": 0}).status_code == 422
+    assert client.get("/api/data/preview", params={"name": "demo.csv", "rows": 100000}).status_code == 422
+    assert client.get("/api/data/preview", params={"name": "demo.csv", "rows": 5}).status_code == 200
+
+    r = client.post("/api/data/generate", json={
+        "filename": "gen.csv", "n_days": 60, "start": "not-a-date",
+    })
+    assert r.status_code == 400
+    assert "起始日期无效" in r.json()["detail"]
+
+
+def test_queue_status_limit_is_bounded():
+    assert client.get("/api/queue/status", params={"limit": 0}).status_code == 422
+    assert client.get("/api/queue/status", params={"limit": 100000}).status_code == 422
+
+
+def test_storage_quota_applies_to_generated_and_governed_outputs(dirs, monkeypatch):
+    _, _, data = dirs
+    monkeypatch.setenv("ALPHAGEN_MAX_UPLOAD_STORAGE_MB", "1")
+    # 目录内已有大文件占满配额
+    (data / "big.csv").write_bytes(b"x" * (1024 * 1024))
+    r = client.post("/api/data/generate", json={"filename": "gen.csv", "n_days": 60})
+    assert r.status_code == 413
+    assert "存储配额不足" in r.json()["detail"]
+
+    # 治理类写入走同一个配额闸门
+    (data / "big.csv").unlink()
+    (data / "small.csv").write_bytes(csv_bytes(make_ohlcv(n=120)))
+
+    def boom(_bytes=0):
+        from fastapi import HTTPException
+        raise HTTPException(413, "数据目录存储配额不足（测试）")
+
+    monkeypatch.setattr(M, "_ensure_storage_quota", boom)
+    r = client.post("/api/data/corporate_actions/apply", json={
+        "filename": "small.csv",
+        "actions": [{"date": "2020-02-03", "type": "split", "split_ratio": 2.0}],
+    })
+    assert r.status_code == 413
+
+
+def test_json_body_limit_returns_413(monkeypatch):
+    monkeypatch.setenv("ALPHAGEN_MAX_BODY_BYTES", "1024")
+    big = {"expression": "Ref($close, 1)" + " " * 4000}
+    r = client.post("/api/expression/parse", json=big)
+    assert r.status_code == 413
+    assert "请求体超过上限" in r.json()["detail"]
+    # 小请求不受影响
+    assert client.post("/api/expression/parse", json={"expression": "Ref($close, 1)"}).status_code == 200
+    assert client.get("/api/health").status_code == 200
+
+
+def test_security_and_cache_headers():
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.headers.get("x-content-type-options") == "nosniff"
+    assert r.headers.get("x-frame-options") == "DENY"
+    assert r.headers.get("referrer-policy") == "no-referrer"
+    assert r.headers.get("cache-control") == "no-store"
+
+    # 前端构建产物存在时验证 index 不缓存、hash 资源长缓存
+    index = M.FRONTEND_DIST / "index.html"
+    assets_dir = M.FRONTEND_DIST / "assets"
+    if index.exists():
+        r = client.get("/")
+        assert r.status_code == 200
+        assert r.headers.get("cache-control") == "no-cache"
+    if assets_dir.exists():
+        asset = next((p for p in assets_dir.iterdir() if p.is_file()), None)
+        if asset is not None:
+            r = client.get(f"/assets/{asset.name}")
+            assert r.status_code == 200
+            assert "immutable" in r.headers.get("cache-control", "")
+
+
+def test_queue_errors_are_sanitized(tmp_path, monkeypatch):
+    def boom(_payload, _cancel):
+        raise RuntimeError("failed at /workspace/alphagen/out/secret.json")
+
+    q = PersistentTaskQueue(tmp_path / "q", handlers={"boom": boom})
+    job = q.submit("boom", {})
+    done = q.wait(job["id"], timeout=5)
+    assert done and done["status"] == "failed"
+    assert "Traceback" not in done["error"]
+    assert "/workspace/alphagen" not in done["error"]
+    assert "RuntimeError" in done["error"] and "failed at" in done["error"]
+
+    monkeypatch.setenv("ALPHAGEN_DEBUG", "1")
+    job2 = q.submit("boom", {})
+    done2 = q.wait(job2["id"], timeout=5)
+    assert "Traceback" in done2["error"]
+    assert "/workspace/alphagen" not in done2["error"]
+    q.shutdown()
+
+
+def test_queue_robustness_handler_uses_schema_validation():
+    from web.api.main import _queue_robustness_handler
+
+    with pytest.raises(ValueError, match="参数校验失败"):
+        _queue_robustness_handler({"returns": [0.01, 0.02], "n_splits": 99})
+    with pytest.raises(ValueError, match="参数校验失败"):
+        _queue_robustness_handler({"returns": [0.01, 0.02], "n_trials": 0})
+    with pytest.raises(ValueError):
+        _queue_robustness_handler({"returns": "not-a-series"})

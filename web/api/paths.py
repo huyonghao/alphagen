@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import os
 import sys
+import uuid
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -24,6 +26,17 @@ MARKET_RULES_PATH = OUT_DIR / "market_rules.json"
 FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 单文件上传上限 50MB，防 OOM
+
+_RESERVED_PREFIXES = ("__uploading__", ".")
+
+
+def is_valid_data_filename(name: str) -> bool:
+    """合法数据文件名：纯文件名，且不是隐藏文件 / 上传临时文件。"""
+    if not name or name in (".", ".."):
+        return False
+    if "/" in name or "\\" in name:
+        return False
+    return not name.startswith(_RESERVED_PREFIXES)
 
 for _directory in (DATA_DIR, OUT_DIR, DEMO_DIR, TASKS_DIR):
     _directory.mkdir(parents=True, exist_ok=True)
@@ -77,6 +90,9 @@ def resolve_data_path(name: str, data_dir: Path | None = None, demo_dir: Path | 
             continue
         if not resolved.is_file():
             continue
+        # 拒绝隐藏文件与上传中的临时文件（__uploading__*），避免读到半成品或暴露内部状态
+        if not is_valid_data_filename(resolved.name):
+            continue
         if any(resolved == base or base in resolved.parents for base in roots):
             return resolved
 
@@ -84,18 +100,35 @@ def resolve_data_path(name: str, data_dir: Path | None = None, demo_dir: Path | 
                         "数据文件不存在或路径不在允许的数据目录内")
 
 
+def _atomic_write_frame(df, dest: Path, fmt: str) -> None:
+    """唯一临时名写盘后原子替换，避免并发读取到半成品文件。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(f".{dest.stem}.{uuid.uuid4().hex}.tmp{dest.suffix}")
+    try:
+        if fmt == "parquet":
+            df.to_parquet(tmp, index=False)
+        else:
+            df.to_csv(tmp, index=False)
+        os.replace(tmp, dest)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def save_frame(df, output: str, default_stem: str, data_dir: Path | None = None) -> str:
-    """把治理后的数据帧写入数据目录，返回最终文件名。"""
+    """把治理后的数据帧原子写入数据目录，返回最终文件名。"""
     target_dir = Path(data_dir) if data_dir is not None else DATA_DIR
     name = Path(output).name if output else f"{default_stem}.csv"
+    if not is_valid_data_filename(name):
+        raise ValueError(f"非法输出文件名: {output!r}")
+    fmt = "csv"
     if name.lower().endswith(".parquet"):
-        dest = target_dir / name
-        df.to_parquet(dest, index=False)
-    else:
-        if not name.lower().endswith(".csv"):
-            name += ".csv"
-        dest = target_dir / name
-        df.to_csv(dest, index=False)
+        fmt = "parquet"
+    elif not name.lower().endswith(".csv"):
+        name += ".csv"
+    _atomic_write_frame(df, target_dir / name, fmt)
     return name
 
 
@@ -107,14 +140,18 @@ def ensure_safe_task_id(task_id: str) -> None:
 
 
 def write_dataset(df, name: str, fmt: str = "csv", data_dir: Path | None = None) -> str:
-    """按格式把数据集写入数据目录，自动补齐扩展名并返回最终文件名。"""
+    """按格式把数据集原子写入数据目录，自动补齐扩展名并返回最终文件名。"""
     target_dir = Path(data_dir) if data_dir is not None else DATA_DIR
+    clean = Path(str(name or "")).name
+    if not is_valid_data_filename(clean):
+        raise ValueError(f"非法输出文件名: {name!r}")
     if fmt == "parquet":
-        if not name.endswith(".parquet"):
-            name = name.rsplit(".", 1)[0] + ".parquet"
-        df.to_parquet(target_dir / name, index=False)
+        stem = clean.rsplit(".", 1)[0] if "." in clean else clean
+        clean = stem + ".parquet"
+        final_fmt = "parquet"
     else:
-        if not name.endswith(".csv"):
-            name = name.rsplit(".", 1)[0] + ".csv"
-        df.to_csv(target_dir / name, index=False)
-    return name
+        stem = clean.rsplit(".", 1)[0] if "." in clean else clean
+        clean = stem + ".csv"
+        final_fmt = "csv"
+    _atomic_write_frame(df, target_dir / clean, final_fmt)
+    return clean

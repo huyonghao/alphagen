@@ -30,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from web.api.paths import (
     DATA_DIR, DEMO_DIR, MAX_UPLOAD_BYTES, OUT_DIR, TASKS_DIR,
     KNOWLEDGE_PATH, QUEUE_DIR, MARKET_RULES_PATH, FRONTEND_DIST,
-    REPO_ROOT, resolve_data_path, save_frame, write_dataset,
+    REPO_ROOT, is_valid_data_filename, resolve_data_path, save_frame, write_dataset,
 )
 from web.api.catalog import CATALOG
 from web.api import config_store
@@ -116,6 +116,82 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
+
+
+# ---- 请求体大小上限（JSON 接口）----
+# 浏览器 fetch 发送 JSON 会带 Content-Length，但攻击者可改用 chunked；
+# 这里按实际读取字节累计计数（上限内缓冲后重放），超限立即返回 413。
+def _max_body_bytes() -> int:
+    raw = os.getenv("ALPHAGEN_MAX_BODY_BYTES", "").strip()
+    try:
+        return max(1024, int(raw)) if raw else 16 * 1024 * 1024
+    except ValueError:
+        return 16 * 1024 * 1024
+
+
+class _BodySizeLimitMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            return await self.app(scope, receive, send)
+        path = scope.get("path", "")
+        if not path.startswith("/api/") or path == "/api/data/upload":
+            return await self.app(scope, receive, send)
+        limit = _max_body_bytes()
+        chunks: List[bytes] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message.get("type") != "http.request":
+                # 客户端提前断开：交给下游按原逻辑处理
+                break
+            body = message.get("body") or b""
+            total += len(body)
+            if total > limit:
+                from starlette.responses import JSONResponse
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"请求体超过上限（{limit // 1024}KB），已拒绝"},
+                    headers={"Connection": "close"},
+                )
+                await response(scope, receive, send)
+                return
+            chunks.append(body)
+            if not message.get("more_body"):
+                break
+        full_body = b"".join(chunks)
+        replayed = False
+
+        async def replay_receive():
+            nonlocal replayed
+            if not replayed:
+                replayed = True
+                return {"type": "http.request", "body": full_body, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay_receive, send)
+
+
+app.add_middleware(_BodySizeLimitMiddleware)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """统一安全响应头与静态资源缓存策略（index.html 不缓存，hash 资源长缓存）。"""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    elif path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    else:
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 _QUEUE: PersistentTaskQueue | None = None
 _QUEUE_LOCK = threading.Lock()
@@ -467,6 +543,16 @@ def _data_dir_usage_bytes(data_dir: Path | None = None) -> int:
     return total
 
 
+def _ensure_storage_quota(additional_bytes: int = 0) -> None:
+    """数据目录写入前检查总配额，超限抛 413。"""
+    quota = _upload_storage_limit_bytes()
+    if _data_dir_usage_bytes() + max(0, int(additional_bytes)) > quota:
+        raise HTTPException(
+            413,
+            f"数据目录存储配额不足（上限 {quota // (1024 * 1024)}MB），请先清理旧文件",
+        )
+
+
 def _rate_limit_per_min() -> int:
     raw = os.getenv("ALPHAGEN_RATE_LIMIT_PER_MIN", "").strip()
     try:
@@ -749,13 +835,22 @@ def data_list():
     items = []
     for d, label in [(DATA_DIR, "uploaded"), (DEMO_DIR, "demo")]:
         for p in sorted(d.glob("*")):
+            # 跳过隐藏文件与上传中的临时文件（__uploading__*），避免列表出现半成品或 stat 竞态失败
+            if not is_valid_data_filename(p.name):
+                continue
             if p.suffix.lower() in {".csv", ".parquet", ".pq", ".feather", ".ft", ".gz", ".txt"}:
+                try:
+                    st = p.stat()
+                except OSError:
+                    continue
+                if not p.is_file():
+                    continue
                 items.append({
                     "name": p.name,
                     "source": label,
-                    "size_kb": round(p.stat().st_size / 1024, 1),
+                    "size_kb": round(st.st_size / 1024, 1),
                     "path": p.name,
-                    "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
+                    "modified": datetime.fromtimestamp(st.st_mtime).isoformat(),
                 })
     return {"items": items}
 
@@ -771,6 +866,8 @@ async def data_upload(file: UploadFile = File(...)):
     from starlette.concurrency import run_in_threadpool
 
     safe = Path(file.filename or "upload.csv").name
+    if not is_valid_data_filename(safe):
+        raise HTTPException(400, f"非法文件名: {safe or '(空)'}")
     dest = DATA_DIR / safe
     # 唯一临时名：并发上传同名文件不会共用同一个临时文件互相截断
     tmp = DATA_DIR / f"__uploading__{uuid.uuid4().hex}__{safe}"
@@ -869,11 +966,11 @@ def data_generate(req: GenerateDataRequest):
     # 独立 RNG，避免污染同进程其他计算的全局随机状态
     rng = np.random.default_rng(req.seed)
     n = req.n_days
-    estimated = max(1, n) * 160
-    quota = _upload_storage_limit_bytes()
-    if _data_dir_usage_bytes() + estimated > quota:
-        raise HTTPException(413, f"数据目录存储配额不足（上限 {quota // (1024 * 1024)}MB），请先清理旧文件")
-    dates = pd.bdate_range(req.start, periods=n)
+    _ensure_storage_quota(max(1, n) * 160)
+    try:
+        dates = pd.bdate_range(req.start, periods=n)
+    except Exception as ex:
+        raise HTTPException(400, f"起始日期无效（{req.start}）: {ex}")
     ret = rng.normal(req.drift, req.volatility, n)
     close = req.start_price * np.exp(np.cumsum(ret))
     open_ = close * (1 + rng.normal(0, req.open_noise, n))
@@ -931,6 +1028,7 @@ def data_fuyao_fetch(req: FuyaoFetchRequest):
     df = pd.DataFrame(rows)
     # 日期列统一字符串，避免 parquet 读取后类型漂移
     df["date"] = df["date"].astype(str)
+    _ensure_storage_quota(len(df) * max(1, len(df.columns)) * 16)
     report = _validate_uploaded(df)
     name = write_dataset(df, req.filename, req.fmt, data_dir=DATA_DIR)
     return {
@@ -943,7 +1041,7 @@ def data_fuyao_fetch(req: FuyaoFetchRequest):
 
 @app.get("/api/data/preview")
 @_gated
-def data_preview(name: str = "", rows: int = 30):
+def data_preview(name: str = "", rows: int = Query(default=30, ge=1, le=500)):
     path = _resolve_data_path(name)
     try:
         df = _read_frame_cached(path)
@@ -1652,6 +1750,7 @@ def data_corporate_actions_apply(req: CorporateActionApplyRequest):
         events = pd.DataFrame(req.actions)
         summary = corporate_action_summary(df, events)
         adjusted = apply_corporate_actions(df, events, method=req.method)
+        _ensure_storage_quota(len(adjusted) * max(1, len(adjusted.columns)) * 16)
         out_name = _save_governed_frame(adjusted, req.output, f"{path.stem}_{req.method}")
         return {"ok": True, "name": out_name, "rows": int(len(adjusted)),
                 "columns": list(adjusted.columns), "summary": summary}
@@ -1679,6 +1778,7 @@ def data_universe_apply(req: UniverseApplyRequest):
         governed, report = build_point_in_time_panel(
             df, universe, actions, adjustment=req.adjustment
         )
+        _ensure_storage_quota(len(governed) * max(1, len(governed.columns)) * 16)
         out_name = _save_governed_frame(governed, req.output, f"{path.stem}_pit")
         return {"ok": True, "name": out_name, "rows": int(len(governed)),
                 "columns": list(governed.columns), "report": report}
@@ -1862,6 +1962,8 @@ def knowledge_update(entry_id: str, payload: Dict[str, Any] = Body(...)):
         return {"ok": True, "item": item}
     except KnowledgeBaseError as ex:
         raise HTTPException(404, str(ex))
+    except (TypeError, ValueError) as ex:
+        raise HTTPException(400, f"更新参数无效: {ex}")
 
 
 @app.delete("/api/knowledge/{entry_id}")
@@ -1925,17 +2027,24 @@ def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
 
 
 def _queue_robustness_handler(payload: Dict[str, Any], cancel_event=None):
+    from pydantic import ValidationError
     from single_asset.robustness import analyze_strategy_returns
+    try:
+        req = RobustnessRequest(**payload)
+    except ValidationError as ex:
+        first = ex.errors()[0] if ex.errors() else {}
+        loc = ".".join(str(x) for x in first.get("loc") or ())
+        raise ValueError(f"参数校验失败({loc or 'payload'}): {first.get('msg', 'invalid')}")
     cancel_check = cancel_event.is_set if cancel_event is not None else None
     _COMPUTE_WAIT.seconds = _QUEUE_COMPUTE_WAIT_SECONDS
     try:
         with _compute_slot():
             return {"ok": True, "result": analyze_strategy_returns(
-                payload.get("returns", []),
-                n_trials=payload.get("n_trials"),
-                annualization=int(payload.get("annualization", 252)),
-                n_splits=int(payload.get("n_splits", 8)),
-                max_combinations=int(payload.get("max_combinations", 2000)),
+                req.returns,
+                n_trials=req.n_trials,
+                annualization=req.annualization,
+                n_splits=req.n_splits,
+                max_combinations=req.max_combinations,
                 cancel_check=cancel_check,
             )}
     finally:
@@ -1976,7 +2085,7 @@ def _get_queue() -> PersistentTaskQueue:
 
 
 @app.get("/api/queue/status")
-def queue_status(limit: int = 50):
+def queue_status(limit: int = Query(default=50, ge=1, le=500)):
     q = _get_queue()
     return {"ok": True, "stats": q.stats(), "jobs": q.list_jobs(limit=limit)}
 

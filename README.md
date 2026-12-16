@@ -97,7 +97,7 @@ web\start.bat              # Windows
 
 1. **必须注入访问密钥**：设置 `ALPHAGEN_API_KEY` 后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；用户在设置页填写同一密钥（仅存 `sessionStorage`）。未设置时 API 无鉴权，仅适合本机开发。
 2. **反向代理与 CORS**：`ALPHAGEN_CORS_ORIGINS` 显式列出前端来源（逗号分隔，默认仅本机 5173）。
-3. **限流与配额**：按需设置 `ALPHAGEN_RATE_LIMIT_PER_MIN`（每来源每分钟写操作上限）与 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（上传/生成数据目录总配额）。
+3. **限流与配额**：按需设置 `ALPHAGEN_RATE_LIMIT_PER_MIN`（每来源每分钟写操作上限）、`ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（上传/生成/治理数据目录总配额）与 `ALPHAGEN_MAX_BODY_BYTES`（JSON 请求体上限，默认 16MB，超限 413）；静态响应统一带 `nosniff/DENY/no-referrer` 安全头，`index.html` 不缓存、`/assets` 哈希资源长缓存。
 4. **计算与调试**：`ALPHAGEN_MAX_COMPUTE_CONCURRENCY` 覆盖运行时配置的重计算并发；错误 traceback 默认只写服务端日志，设置 `ALPHAGEN_DEBUG=1` 才随响应返回。
 5. **持久化目录**：运行时配置、市场规则、知识库、队列与任务产物均位于 `out/` 或受控数据目录，备份该目录即可保留状态。
 
@@ -108,8 +108,8 @@ web\start.bat              # Windows
 - **运行时配置**：`web/api/config_store.py` 统一维护表达式常量、重计算并发与训练任务资源策略（重计算并发、队列保留、训练并发/超时/日志上限/任务保留），保存到 `out/runtime_config.json`（原子写、部分更新与既有值合并），`/api/config` 保存前做类型/范围/算子名单校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖。
 - **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。
 - **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验；接口、任务命令与实验清单均把服务器绝对路径收敛为逻辑/相对路径。表达式评价、回测、稳健性、撮合模拟、数据校验/预览/治理/生成等重计算接口统一受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，HTTP 请求饱和时返回 429，队列任务可等待最多 30 秒名额；只读数据按 mtime 做 LRU 缓存。
-- **输入与资源边界**：Web 表达式默认 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`），`OPERATORS` 配置同时作为 Web 表达式解析/评价的算子白名单；上传单文件 50MB 且受目录总配额 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（默认 1024MB）限制，文件写入使用唯一临时名后原子替换；写操作可按来源限流（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭）。
-- **并发存储**：知识库使用进程内单例 + 唯一临时文件原子写；市场规则覆盖表加锁并在写盘失败时回滚内存；队列大结果落盘只保留摘要（内存保留完整值）；实验清单按文件指纹缓存扫描结果；列表接口均有 limit 上限且训练任务摘要不含 `result`。
+- **输入与资源边界**：Web 表达式默认 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`），`OPERATORS` 配置同时作为 Web 表达式解析/评价的算子白名单；上传单文件 50MB 且与生成/治理/fuyao 下载共享目录总配额 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（默认 1024MB）限制，所有数据落盘统一唯一临时名 + 原子替换；数据列表与路径解析过滤隐藏文件及 `__uploading__*` 临时文件；JSON 请求体上限 `ALPHAGEN_MAX_BODY_BYTES`（默认 16MB）；预览 `rows` 与队列 `limit` 有界；写操作可按来源限流（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭）。
+- **并发存储**：知识库使用进程内单例 + 唯一临时文件原子写；市场规则覆盖表加锁并在写盘失败时回滚内存；队列大结果落盘只保留摘要（内存保留完整值），任务错误默认脱敏（无堆栈/绝对路径，`ALPHAGEN_DEBUG=1` 才附带堆栈），队列稳健性任务复用 HTTP 请求模型校验；实验清单按文件指纹缓存扫描结果；列表接口均有 limit 上限且训练任务摘要不含 `result`。
 - **回测口径**：单标的为信号 → **因果**标准化（expanding/rolling 仅用历史统计量）→ 可选信号滞后（默认 1 日）→ tanh 仓位 → 双边成本 → 净值的简化回测；`signal_meta` 随响应返回口径声明；横截面为等权组合。`trade_metrics` 由 `single_asset/trade_metrics.py` 统一计算，无真实值时显示「—」不编造。
 
 ## 目录结构
@@ -141,7 +141,7 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 ## 测试
 
 ```bash
-PYTHONPATH=. python -m pytest tests/ -q      # 后端 425 项
+PYTHONPATH=. python -m pytest tests/ -q      # 后端 435 项
 cd web/frontend && pnpm test                 # 前端 96 项（vitest，19 个测试文件）
 cd web/frontend && pnpm run typecheck        # 仅类型检查（tsc -b）
 cd web/frontend && pnpm run build            # 类型检查 + 生产构建

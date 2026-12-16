@@ -923,3 +923,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **前端**：`api.ts` 统一 `fetchWithTimeout`（默认 30s，重计算 60s，上传 120s）与 `TimeoutError/AbortError` 可读提示，成功响应非 JSON 时给出明确错误；`Research.tsx` 从 914 行拆为 136 行壳 + `pages/research/`（`shared.ts`、`RobustnessTab`、`ExecTab`、`KnowledgeTab`、`GovTab`、`QueueTab`、`ExpTab`），标签页按需挂载并懒加载各自数据；`package.json` 新增 `typecheck` 脚本。
 - **工程化与测试**：新增 `.github/workflows/ci.yml`（后端 pytest、前端 test/typecheck/build）；新增 `tests/test_concurrency_and_limits.py` 14 项（知识库并发写、市场规则并发与回滚、同名并发上传、命令/任务/实验路径清洗、表达式长度与算子白名单、闸门覆盖与队列等待、大结果摘要、列表上限、存储配额、写限流、独立 RNG），契约测试同步指向拆分后的研究页子组件；前端 API 新增 3 项超时/解析容错测试，研究页初始加载测试改为断言按标签懒加载。后端 425 项、前端 96 项（19 个测试文件）。
 
+
+### 18.12 生产加固：数据目录隔离、原子输出、请求体上限与错误脱敏
+
+- **数据目录一致性**：新增 `is_valid_data_filename`，`/api/data/list`、`resolve_data_path` 与上传入口统一过滤/拒绝隐藏文件、`..` 与 `__uploading__*` 临时文件，列表对文件消失竞态做容错；预览 `rows` 限制 1–500；`data_generate` 非法起始日期返回 400。
+- **原子写盘与配额闭环**：`save_frame`/`write_dataset` 改为唯一临时名 + 原子替换并校验输出文件名；生成、fuyao 拉取、公司行为复权与 point-in-time 股票池治理共用 `_ensure_storage_quota` 配额闸门。
+- **请求与响应防护**：新增 `_BodySizeLimitMiddleware` 按实际读取字节限制 JSON 请求体（`ALPHAGEN_MAX_BODY_BYTES`，默认 16MB，超限 413，chunked 同样生效）；统一响应头 `X-Content-Type-Options/X-Frame-Options/Referrer-Policy`；API `no-store`、`index.html` `no-cache`、`/assets` 哈希资源 `immutable` 长缓存。
+- **队列健壮性**：队列任务失败默认只返回脱敏后的异常摘要（完整堆栈写服务端日志，`ALPHAGEN_DEBUG=1` 才附带且清洗绝对路径）；`/api/queue/status` 的 `limit` 限制 1–500；`_queue_robustness_handler` 复用 `RobustnessRequest` 校验；知识库更新参数类型错误返回 400。
+- **测试**：新增 `tests/test_production_hardening.py` 10 项（临时文件隔离、非法上传名、原子写入/失败保留旧文件、预览与 limit 边界、配额覆盖、请求体 413、安全与缓存头、队列错误脱敏与调试开关、队列参数校验），后端 435 项全通过。
