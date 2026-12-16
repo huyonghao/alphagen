@@ -22,7 +22,7 @@ from typing import Any, Dict, List
 
 from web.api.config_store import schema_for_catalog
 from single_asset.alpha158_official import alpha158_expressions
-from single_asset.markets import list_markets
+from single_asset.markets import list_markets, MARKET_RULE_FIELDS
 from single_asset.knowledge_base import CATEGORIES as KNOWLEDGE_CATEGORIES
 
 # ---------------------------------------------------------------------------
@@ -396,6 +396,15 @@ BACKTEST_PARAMS = [
     {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：z-score 截断阈值，再经 tanh 映射为仓位"},
     {"key": "ann", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1, "desc": "年化夏普/收益所用交易日数；加密可设 365"},
     {"key": "n_trials", "label": "多重检验次数", "type": "int", "default": 1, "min": 1, "max": 10000, "step": 1, "desc": "DSR 校正所用有效独立试验次数（尝试过的参数/策略数）"},
+    {"key": "cost_model", "label": "交易成本模型", "type": "select", "default": "flat", "options": ["flat", "market"],
+     "option_labels": {"flat": "固定费率（open_cost/close_cost）", "market": "市场规则（佣金/最低佣金/印花税/过户费/滑点）"},
+     "desc": "flat=按固定费率近似；market=按所选市场的真实费用规则逐日计费"},
+    {"key": "market", "label": "成本市场（market 模型）", "type": "select", "default": "CN", "options": ["CN", "HK", "US"],
+     "showWhen": {"cost_model": ["market"]}, "desc": "使用该市场的费率与最低佣金规则（可在研究与稳健性页维护）"},
+    {"key": "slippage_bps", "label": "滑点 bps（market 模型）", "type": "float", "default": 2.0, "min": 0.0, "max": 100.0, "step": 0.5,
+     "showWhen": {"cost_model": ["market"]}, "desc": "按换手额外计入的滑点成本（bps）"},
+    {"key": "capital", "label": "初始资金（market 模型）", "type": "float", "default": 1000000.0, "min": 1000.0, "max": 100000000000.0, "step": 10000.0,
+     "showWhen": {"cost_model": ["market"]}, "desc": "用于计算最低佣金等绝对费用门槛的初始资金规模"},
 ]
 
 # 撮合与市场冲击参数（前端「研究与稳健性」页动态渲染）
@@ -455,6 +464,13 @@ QUEUE_PARAMS = [
     {"key": "job_type", "label": "任务类型", "type": "select", "default": "robustness", "options": ["backtest", "robustness", "knowledge_export"]},
     {"key": "priority", "label": "优先级", "type": "int", "default": 0, "min": -100, "max": 100, "step": 1, "desc": "数值越大越先执行"},
     {"key": "limit", "label": "任务列表上限", "type": "int", "default": 50, "min": 1, "max": 200, "step": 10},
+]
+
+# 实验注册表查询参数（只读产出浏览）
+EXPERIMENT_PARAMS = [
+    {"key": "limit", "label": "返回条数上限", "type": "int", "default": 50, "min": 1, "max": 500, "step": 10},
+    {"key": "status", "label": "状态筛选", "type": "select", "default": "", "options": ["", "running", "completed", "failed", "interrupted"]},
+    {"key": "query", "label": "关键字（路径/算法/参数）", "type": "str", "default": ""},
 ]
 
 # 市场校验参数
@@ -538,6 +554,8 @@ CATALOG = {
     "evaluate_params": EVAL_PARAMS,
     "expression_presets": EXPRESSION_PRESETS,
     "markets": list_markets(),
+    "market_rule_fields": MARKET_RULE_FIELDS,
+    "experiment_params": EXPERIMENT_PARAMS,
     "execution_params": EXECUTION_PARAMS,
     "order_params": ORDER_PARAMS,
     "calibration_params": CALIBRATION_PARAMS,

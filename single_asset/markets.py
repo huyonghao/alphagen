@@ -73,16 +73,154 @@ MARKETS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def list_markets() -> List[Dict[str, Any]]:
-    """返回全部支持市场的规则快照。"""
-    return [dict(spec) for spec in MARKETS.values()]
+# 可由前端维护的市场规则字段（catalog 引用此定义渲染控件）。
+MARKET_RULE_FIELDS: List[Dict[str, Any]] = [
+    {"key": "name", "label": "市场名称", "type": "str", "default": ""},
+    {"key": "currency", "label": "币种", "type": "str", "default": "CNY"},
+    {"key": "timezone", "label": "时区", "type": "str", "default": "Asia/Shanghai"},
+    {"key": "session", "label": "交易时段", "type": "str", "default": ""},
+    {"key": "settlement", "label": "结算制度", "type": "select", "default": "T+1", "options": ["T+0", "T+1", "T+2"]},
+    {"key": "lot_size", "label": "最小交易单位", "type": "int", "default": 100, "min": 1, "max": 1000000, "step": 1},
+    {"key": "price_limit_pct", "label": "涨跌停幅度(空=无限制)", "type": "float", "default": None, "min": 0.0, "max": 0.5, "step": 0.01, "nullable": True},
+    {"key": "short_sell", "label": "支持做空", "type": "bool", "default": False},
+    {"key": "commission_rate", "label": "佣金率", "type": "float", "default": 0.0003, "min": 0.0, "max": 0.01, "step": 0.0001},
+    {"key": "min_commission", "label": "最低佣金", "type": "float", "default": 5.0, "min": 0.0, "max": 100000.0, "step": 1.0},
+    {"key": "stamp_duty_rate", "label": "印花税率", "type": "float", "default": 0.0005, "min": 0.0, "max": 0.01, "step": 0.0001},
+    {"key": "transfer_fee_rate", "label": "过户费率", "type": "float", "default": 0.00001, "min": 0.0, "max": 0.01, "step": 0.00001},
+    {"key": "holidays", "label": "节假日(逗号分隔 YYYY-MM-DD)", "type": "str", "default": ""},
+]
+
+_FIELD_BY_KEY: Dict[str, Dict[str, Any]] = {f["key"]: f for f in MARKET_RULE_FIELDS}
+_OVERRIDES: Dict[str, Dict[str, Any]] = {}
 
 
-def get_market(code: str) -> Dict[str, Any]:
+def _normalize_code(code: str) -> str:
     key = str(code or "").strip().upper()
     if key not in MARKETS:
         raise MarketError(f"不支持的市场: {code}（可选: {', '.join(MARKETS)}）")
-    return dict(MARKETS[key])
+    return key
+
+
+def _coerce_field(spec: Dict[str, Any], value: Any, key: str) -> Any:
+    ftype = spec["type"]
+    if ftype == "bool":
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "1", "yes", "on"):
+            return True
+        if isinstance(value, str) and value.strip().lower() in ("false", "0", "no", "off", ""):
+            return False
+        if isinstance(value, (int, float)) and value in (0, 1):
+            return bool(value)
+        raise MarketError(f"字段 {key} 需要布尔值")
+    if ftype == "int":
+        try:
+            num = int(value)
+        except (TypeError, ValueError):
+            raise MarketError(f"字段 {key} 需要整数")
+        if "min" in spec and num < spec["min"]:
+            raise MarketError(f"字段 {key} 不能小于 {spec['min']}")
+        if "max" in spec and num > spec["max"]:
+            raise MarketError(f"字段 {key} 不能大于 {spec['max']}")
+        return num
+    if ftype == "float":
+        if spec.get("nullable") and (value is None or (isinstance(value, str) and value.strip() == "")):
+            return None
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            raise MarketError(f"字段 {key} 需要数值")
+        if not np.isfinite(num):
+            raise MarketError(f"字段 {key} 需要有限数值")
+        if "min" in spec and num < spec["min"]:
+            raise MarketError(f"字段 {key} 不能小于 {spec['min']}")
+        if "max" in spec and num > spec["max"]:
+            raise MarketError(f"字段 {key} 不能大于 {spec['max']}")
+        return num
+    if ftype == "select":
+        text = str(value)
+        if text not in spec.get("options", []):
+            raise MarketError(f"字段 {key} 取值必须是 {spec['options']} 之一")
+        return text
+    text = "" if value is None else str(value).strip()
+    if key == "holidays":
+        if isinstance(value, (list, tuple)):
+            parts = [str(x).strip() for x in value if str(x).strip()]
+        else:
+            parts = [x.strip() for x in str(text).replace(";", ",").split(",") if x.strip()]
+        parsed = pd.to_datetime(parts, errors="coerce")
+        if parsed.isna().any():
+            raise MarketError("holidays 包含无法解析的日期")
+        return sorted({d.strftime("%Y-%m-%d") for d in parsed})
+    if key == "currency" and (len(text) < 2 or len(text) > 5):
+        raise MarketError("currency 需为 2~5 位货币代码")
+    return text
+
+
+def list_markets() -> List[Dict[str, Any]]:
+    """返回全部支持市场的规则快照（含前端维护的覆盖值）。"""
+    out = []
+    for code, spec in MARKETS.items():
+        merged = dict(spec)
+        merged.update(_OVERRIDES.get(code, {}))
+        out.append(merged)
+    return out
+
+
+def get_market(code: str) -> Dict[str, Any]:
+    key = _normalize_code(code)
+    spec = dict(MARKETS[key])
+    spec.update(_OVERRIDES.get(key, {}))
+    return spec
+
+
+def update_market_rules(code: str, changes: Dict[str, Any]) -> Dict[str, Any]:
+    """更新并返回某市场的规则（字段经类型与范围校验；覆盖值持久化由调用方负责）。"""
+    key = _normalize_code(code)
+    if not isinstance(changes, dict) or not changes:
+        raise MarketError("changes 不能为空")
+    unknown = sorted(set(changes) - set(_FIELD_BY_KEY))
+    if unknown:
+        raise MarketError(f"未知的市场规则字段: {', '.join(unknown)}")
+    merged = dict(_OVERRIDES.get(key, {}))
+    for field_key, value in changes.items():
+        merged[field_key] = _coerce_field(_FIELD_BY_KEY[field_key], value, field_key)
+    _OVERRIDES[key] = merged
+    return get_market(key)
+
+
+def reset_market_rules(code: Optional[str] = None) -> None:
+    """重置全部或指定市场的规则覆盖。"""
+    if code is None or str(code).strip() == "":
+        _OVERRIDES.clear()
+        return
+    key = _normalize_code(code)
+    _OVERRIDES.pop(key, None)
+
+
+def dump_market_overrides() -> Dict[str, Dict[str, Any]]:
+    return {code: dict(changes) for code, changes in _OVERRIDES.items()}
+
+
+def load_market_overrides(overrides: Dict[str, Any]) -> None:
+    """从持久化文件恢复覆盖值（逐字段校验，非法文件整体拒绝）。"""
+    if not overrides:
+        _OVERRIDES.clear()
+        return
+    if not isinstance(overrides, dict):
+        raise MarketError("market_rules 文件格式非法：应为 {code: {field: value}}")
+    clean: Dict[str, Dict[str, Any]] = {}
+    for code, changes in overrides.items():
+        key = _normalize_code(code)
+        if not isinstance(changes, dict):
+            raise MarketError(f"{code} 的规则应为对象")
+        clean[key] = {
+            field_key: _coerce_field(_FIELD_BY_KEY[field_key], value, field_key)
+            for field_key, value in changes.items()
+            if field_key in _FIELD_BY_KEY
+        }
+    _OVERRIDES.clear()
+    _OVERRIDES.update(clean)
 
 
 def trading_calendar(dates: Iterable[Any], market: str) -> pd.DatetimeIndex:

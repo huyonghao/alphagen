@@ -542,3 +542,98 @@ def test_calibration_forwards_custom_column_names():
     result = resp.json()["result"]
     assert result["n_obs"] == 4
     assert result["r2"] > 0.9
+
+
+def test_market_rules_update_validate_and_reset():
+    from fastapi.testclient import TestClient
+    from web.api.main import app
+    from single_asset.markets import reset_market_rules, market_fees
+
+    client = TestClient(app)
+    try:
+        # 更新 CN 佣金率并校验费用随规则变化
+        base_fee = market_fees("buy", 10000, "CN")["commission"]
+        resp = client.post("/api/markets/update", json={"code": "CN", "changes": {"commission_rate": 0.001}})
+        assert resp.status_code == 200
+        item = resp.json()["item"]
+        assert item["commission_rate"] == 0.001
+        assert market_fees("buy", 10000, "CN")["commission"] == 10.0 and base_fee != 10.0
+        # catalog 动态反映覆盖值
+        cat = client.get("/api/catalog").json()
+        cn = next(m for m in cat["markets"] if m["code"] == "CN")
+        assert cn["commission_rate"] == 0.001
+        # 节假日字符串解析为列表
+        resp = client.post("/api/markets/update", json={
+            "code": "CN", "changes": {"holidays": "2020-01-01, 2020-01-02"},
+        })
+        assert resp.json()["item"]["holidays"] == ["2020-01-01", "2020-01-02"]
+        # 非法字段与越界值被拒绝
+        assert client.post("/api/markets/update", json={"code": "CN", "changes": {"bogus": 1}}).status_code == 400
+        assert client.post("/api/markets/update", json={"code": "CN", "changes": {"lot_size": 0}}).status_code == 400
+        assert client.post("/api/markets/update", json={"code": "XX", "changes": {"lot_size": 10}}).status_code == 400
+        # 重置
+        assert client.post("/api/markets/reset", json={"code": "CN"}).status_code == 200
+        assert market_fees("buy", 10000, "CN")["commission"] == base_fee
+    finally:
+        reset_market_rules()
+        from web.api import main as M
+        if M.MARKET_RULES_PATH.exists():
+            M.MARKET_RULES_PATH.unlink()
+
+
+def test_backtest_market_cost_model_reflects_market_rules():
+    from fastapi.testclient import TestClient
+    from web.api.main import app
+
+    client = TestClient(app)
+    base = {"open_cost": 0.0015, "close_cost": 0.0015, "z_clip": 3.0, "ann": 252, "n_trials": 1}
+    r_flat = client.post("/api/backtest/run", json={
+        "params": {**base, "cost_model": "flat"}, "data": "",
+    }).json()
+    assert r_flat["ok"] and r_flat["cost_detail"]["cost_model"] == "flat"
+    r_mkt = client.post("/api/backtest/run", json={
+        "params": {**base, "cost_model": "market", "market": "CN", "slippage_bps": 2.0, "capital": 1000000},
+        "data": "",
+    }).json()
+    assert r_mkt["ok"]
+    detail = r_mkt["cost_detail"]
+    assert detail["cost_model"] == "market" and detail["market"] == "CN"
+    assert detail["fees"]["total_fee"] > 0
+    assert detail["total_cost"] > 0
+    # 未知成本模型给出明确错误
+    bad = client.post("/api/backtest/run", json={
+        "params": {**base, "cost_model": "nope"}, "data": "",
+    }).json()
+    assert bad["ok"] is False and "cost_model" in bad["error"]
+
+
+def test_experiments_list_detail_and_path_guard(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from web.api import main as M
+
+    client = TestClient(M.app)
+    root = tmp_path / "out_exp"
+    run = root / "20260101" / "run_a"
+    run.mkdir(parents=True)
+    (run / "experiment.json").write_text(
+        '{"schema_version": 1, "status": "completed", "started_at": "2026-01-01T00:00:00Z",'
+        ' "finished_at": "2026-01-01T01:00:00Z", "parameters": {"algorithm": "single_asset_rl", "mode": "single"},'
+        ' "environment": {"python": "3.15.2"}, "dataset": {"path": "d.csv"},'
+        ' "fingerprints": {"parameters_sha256": "abcdef1234567890"}, "result": {"ic": 0.05}, "error": null}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(M, "OUT_DIR", root)
+    listed = client.get("/api/experiments").json()
+    assert listed["total"] == 1
+    item = listed["items"][0]
+    assert item["run_dir"] == "20260101/run_a"
+    assert item["status"] == "completed" and item["parameters"]["algorithm"] == "single_asset_rl"
+    # 筛选
+    assert client.get("/api/experiments?status=failed").json()["total"] == 0
+    assert client.get("/api/experiments?query=run_a").json()["total"] == 1
+    # 详情
+    detail = client.get("/api/experiments/detail", params={"path": item["path"]})
+    assert detail.status_code == 200 and detail.json()["manifest"]["result"]["ic"] == 0.05
+    # 越界路径拒绝
+    assert client.get("/api/experiments/detail", params={"path": "../../etc/passwd"}).status_code == 400
+    assert client.get("/api/experiments/detail", params={"path": "missing.json"}).status_code == 404

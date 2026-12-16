@@ -104,6 +104,10 @@ export const api = {
   markets: () => req("/api/markets"),
   marketsValidate: (payload: { market: string; data?: string }) =>
     req("/api/markets/validate", { method: "POST", body: JSON.stringify(payload) }),
+  marketsUpdate: (payload: { code: string; changes: Record<string, any> }) =>
+    req("/api/markets/update", { method: "POST", body: JSON.stringify(payload) }),
+  marketsReset: (payload: { code?: string } = {}) =>
+    req("/api/markets/reset", { method: "POST", body: JSON.stringify(payload) }),
 
   // 撮合与市场冲击标定
   executionSimulate: (payload: Record<string, any>) =>
@@ -138,6 +142,18 @@ export const api = {
   knowledgeImportPool: (payload: { pool?: Record<string, any>; path?: string }) =>
     req("/api/knowledge/import_pool", { method: "POST", body: JSON.stringify(payload) }),
   knowledgeStats: () => req("/api/knowledge/stats"),
+
+  // 实验注册表（只读浏览训练产出）
+  experimentsList: (params?: { limit?: number; status?: string; query?: string }) => {
+    const q = new URLSearchParams()
+    if (params?.limit) q.set("limit", String(params.limit))
+    if (params?.status) q.set("status", params.status)
+    if (params?.query) q.set("query", params.query)
+    const qs = q.toString()
+    return req(`/api/experiments${qs ? `?${qs}` : ""}`)
+  },
+  experimentDetail: (path: string) =>
+    req(`/api/experiments/detail?path=${encodeURIComponent(path)}`),
   knowledgeExport: () => req("/api/knowledge/export"),
 
   // 异步任务队列
@@ -163,6 +179,8 @@ export type Catalog = {
   evaluate_params: ParamDef[]
   expression_presets: { name: string; expr: string }[]
   markets: MarketDef[]
+  market_rule_fields: ParamDef[]
+  experiment_params: ParamDef[]
   execution_params: ParamDef[]
   order_params: ParamDef[]
   calibration_params: ParamDef[]
@@ -187,14 +205,14 @@ export type MarketDef = {
 
 export type GlobalConfigItem = {
   type: string; default: any; value: any; desc: string; editable: boolean
-  min?: number; max?: number; step?: number
+  min?: number; max?: number; step?: number; nullable?: boolean
 }
 
 export type ParamDef = {
   key: string; label: string; type: string; default: any; desc: string
   required?: boolean; options?: string[]; option_labels?: Record<string, string>
   showWhen?: Record<string, any[]>; sensitive?: boolean
-  min?: number; max?: number; step?: number
+  min?: number; max?: number; step?: number; nullable?: boolean
 }
 
 export type MethodDef = {

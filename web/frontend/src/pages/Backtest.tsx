@@ -65,7 +65,12 @@ export default function Backtest() {
                 </SelectContent>
               </Select>
             </div>
-            {catalog?.backtest_params.map((p) => (
+            {catalog?.backtest_params.filter((p) => {
+              if (!p.showWhen) return true
+              return Object.entries(p.showWhen).every(([k, allowed]) =>
+                (allowed as any[]).includes(String(params[k] ?? ""))
+              )
+            }).map((p) => (
               <div key={p.key}>
                 {p.type === "float" && p.min !== undefined && p.max ? (
                   <>
@@ -110,6 +115,7 @@ export default function Backtest() {
               <Metric title="胜率" value={m.win_rate !== undefined ? `${(m.win_rate*100).toFixed(1)}%` : "—"} icon={Target} color="#7c3aed" />
             </div>
             <RobustnessCard robustness={result.robustness} />
+            <CostDetailCard detail={result.cost_detail} />
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">净值曲线</CardTitle>
@@ -272,6 +278,45 @@ export function RobustnessCard({ robustness }: { robustness: any }) {
       <CardContent>
         <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
           {rows.map(([label, value]) => (
+            <div key={label} className="rounded-md border p-2">
+              <div className="text-[10px] text-muted-foreground">{label}</div>
+              <div className="mt-0.5 font-mono text-xs">{value ?? "—"}</div>
+            </div>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+
+/** 回测交易成本明细：展示 flat / market 两种模型的全部后端字段。 */
+export function CostDetailCard({ detail }: { detail: any }) {
+  if (!detail) return null
+  const entries: [string, any][] = [
+    ["成本模型", detail.cost_model],
+    ["交易市场", detail.market ?? "—"],
+    ["初始资金", detail.capital ?? "—"],
+    ["滑点 (bps)", detail.slippage_bps ?? "—"],
+    ["换手合计", detail.turnover],
+    ["总成本", detail.total_cost],
+    ["有效成本率", detail.effective_cost_rate ?? "—"],
+    ["买入费率", detail.open_cost ?? "—"],
+    ["卖出费率", detail.close_cost ?? "—"],
+    ["佣金", detail.fees?.commission ?? "—"],
+    ["印花税", detail.fees?.stamp_duty ?? "—"],
+    ["过户费", detail.fees?.transfer_fee ?? "—"],
+    ["费用合计", detail.fees?.total_fee ?? "—"],
+  ]
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">交易成本明细</CardTitle>
+        <CardDescription>按所选成本模型逐日计算的费用与滑点汇总</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {entries.map(([label, value]) => (
             <div key={label} className="rounded-md border p-2">
               <div className="text-[10px] text-muted-foreground">{label}</div>
               <div className="mt-0.5 font-mono text-xs">{value ?? "—"}</div>

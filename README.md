@@ -34,7 +34,7 @@
 | 看板 | React + FastAPI 九页面，由 catalog 动态渲染，参数零硬编码 |
 | 性能 | 坐标下降权重求解、纯 torch 秩次、求值缓存、滚动向量化等（实测见 ARCHIVE 第 17 章） |
 | 依赖 | Python 3.15 + 最新版官方库（gplearn / openai / sb3-contrib / lightgbm / pandera / scipy），已移除冒牌 qlib |
-| 测试 | 后端 381 项 pytest + 前端 58 项 vitest，前后端全覆盖契约守护 |
+| 测试 | 后端 385 项 pytest + 前端 61 项 vitest，前后端全覆盖契约守护 |
 
 ## 2. 快速开始
 
@@ -137,7 +137,8 @@ web\start.bat                # Windows 双击即可
 | 训练 | `POST /api/train/start`；`GET /api/train/list`、`/api/train/status/{id}`、`/api/train/log/{id}`；`POST /api/train/stop/{id}` |
 | 因子池/回测/对比 | `GET /api/pool/list`、`/api/pool/detail`、`/api/methods/compare`；`POST /api/backtest/run` |
 | 稳健性 | `POST /api/robustness/analyze`（PBO + Deflated Sharpe） |
-| 市场与撮合 | `GET /api/markets`；`POST /api/markets/validate`、`/api/execution/simulate`、`/api/execution/calibrate` |
+| 市场与撮合 | `GET /api/markets`；`POST /api/markets/validate`、`/api/markets/update`、`/api/markets/reset`、`/api/execution/simulate`、`/api/execution/calibrate` |
+| 实验注册表 | `GET /api/experiments`、`/api/experiments/detail`（只读浏览训练产出的 experiment.json） |
 | 数据治理 | `POST /api/data/corporate_actions/apply`、`/api/data/universe/apply` |
 | 知识库 | `GET /api/knowledge/list`、`/api/knowledge/stats`、`/api/knowledge/export`；`POST /api/knowledge/search`、`/api/knowledge/add`、`/api/knowledge/update/{id}`、`/api/knowledge/import_pool`；`DELETE /api/knowledge/{id}` |
 | 异步队列 | `GET /api/queue/status`、`/api/queue/job/{id}`；`POST /api/queue/submit`、`/api/queue/cancel/{id}` |
@@ -150,14 +151,16 @@ web\start.bat                # Windows 双击即可
 
 | 能力 | 实现 | 说明 |
 |---|---|---|
+| **回测成本模型** | `web/api/main.py` `backtest_run` | `cost_model=flat` 固定费率（原行为），`cost_model=market` 按所选市场规则逐日计费（佣金/最低佣金/印花税/过户费+滑点），返回 `cost_detail` 明细并在回测页展示 |
 | **PBO / DSR** | `single_asset/robustness.py` | 组合对称交叉验证估计回测过拟合概率（PBO）；Deflated Sharpe Ratio 对多重检验做 Sharpe 收缩，支持偏度/峰度修正；回测接口同步返回单策略 DSR |
 | **幸存者偏差校正** | `single_asset/universe.py` | point-in-time 历史股票池过滤（保留退市前历史、剔除上市前/退市后记录）；输出覆盖率与偏差暴露报告 |
 | **公司行为接入** | `single_asset/corporate_actions.py` | 拆股/送转/现金分红/配股事件表校验与前后复权，支持单标的与 long 面板按标的分组 |
 | **撮合与冲击标定** | `single_asset/execution.py` | 平方根冲击模型 `eta*sqrt(p)+gamma*p+alpha` 最小二乘标定（含 R²）；撮合引擎支持限价/市价、参与率部分成交、涨跌停、最小交易单位、费用与冲击成本 |
-| **多市场接入** | `single_asset/markets.py` | 中国 A 股（CN）/ 中国香港（HK）/ 美国（US）规则：币种、交易时段、结算制度、涨跌停、交易单位、佣金/最低佣金/印花税/过户费、交易日历 |
+| **多市场接入** | `single_asset/markets.py` | 中国 A 股（CN）/ 中国香港（HK）/ 美国（US）规则：币种、交易时段、结算制度、涨跌停、交易单位、佣金/最低佣金/印花税/过户费、交易日历；全部字段可由前端修改并经校验后原子落盘（`out/market_rules.json`），撮合与回测市场成本模型实时生效 |
 | **因子知识库** | `single_asset/knowledge_base.py` | JSON 原子落盘；分类/标签/来源/指标；全文检索、去重、更新、删除、从因子池批量导入、Markdown 导出 |
 | **异步任务队列** | `web/api/task_queue.py` | 优先级队列 + 有界 worker 池 + 容量上限 + 取消；任务持久化，重启时未完成任务标记 interrupted；内置 backtest / robustness / knowledge_export 处理器 |
-| **前端产品功能** | `web/frontend/src/pages/Research.tsx` | 五标签页：稳健性检验、市场与撮合（含冲击标定）、因子知识库、数据治理（公司行为/股票池）、异步队列；八个参数组（execution/order/calibration/robustness/governance/knowledge/queue/market_validate）全部由 catalog 动态渲染，输出摘要 + 完整 JSON 双展示，标定结果可回填撮合配置；侧边栏「研究与稳健性」入口 |
+| **实验追踪** | `GET /api/experiments`、`/api/experiments/detail` | 扫描 out 目录下训练产出的 `experiment.json`，展示状态、参数/数据集/切分指纹、结果与错误；前端「实验追踪」标签页支持状态筛选、关键字与详细 JSON 查看 |
+| **前端产品功能** | `web/frontend/src/pages/Research.tsx` | 六标签页：稳健性检验、市场与撮合（含冲击标定）、因子知识库、数据治理（公司行为/股票池）、异步队列、实验追踪；十个参数组（execution/order/calibration/robustness/governance/knowledge/queue/market_validate/experiment/market_rule_fields）全部由 catalog 动态渲染，输出摘要 + 完整 JSON 双展示，标定结果可回填撮合配置；侧边栏「研究与稳健性」入口 |
 
 ## 8. 回测、配置与真相源
 
@@ -185,12 +188,12 @@ web\start.bat                # Windows 双击即可
 ## 10. 测试
 
 ```bash
-python -m pytest tests/ -q                 # 后端 381 项
-cd web/frontend && pnpm test               # 前端 58 项（vitest）
+python -m pytest tests/ -q                 # 后端 385 项
+cd web/frontend && pnpm test               # 前端 61 项（vitest）
 cd web/frontend && pnpm run build          # 前端构建
 ```
 
-覆盖：数据校验边界、四算法官方库链路、IC/ICIR、性能优化数值等价、算子/特征扩展、日志、fuyao、方法分类、Naive/收益回撤落盘、稳健性检验、公司行为/股票池、市场与撮合、知识库、异步队列、前后端全覆盖契约。逐条清单与守护点见 ARCHIVE 第 16 章；`pytest.ini` 已隔离环境中损坏的第三方插件。
+覆盖：数据校验边界、四算法官方库链路、IC/ICIR、性能优化数值等价、算子/特征扩展、日志、fuyao、方法分类、Naive/收益回撤落盘、稳健性检验、公司行为/股票池、市场与撮合、知识库、异步队列、实验注册表、前后端全覆盖契约。逐条清单与守护点见 ARCHIVE 第 16 章；`pytest.ini` 已隔离环境中损坏的第三方插件。
 
 ## 11. 维护约定
 

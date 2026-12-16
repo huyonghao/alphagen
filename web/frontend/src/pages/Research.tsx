@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ShieldCheck, Database, BookOpen, Cpu, ListChecks, RefreshCw, Play, Trash2, Download, Save, Search } from "lucide-react"
+import { ShieldCheck, Database, BookOpen, Cpu, ListChecks, RefreshCw, Play, Trash2, Download, Save, Search, FileText } from "lucide-react"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -21,6 +21,7 @@ type Param = {
   max?: number
   desc?: string
   sensitive?: boolean
+  nullable?: boolean
 }
 
 function initParams(list: Param[] | undefined): Record<string, any> {
@@ -72,8 +73,8 @@ function ParamControl({ param, value, onChange }: {
           min={param.min}
           max={param.max}
           step={param.type === "int" ? (param.step ?? 1) : (param.step ?? 0.01)}
-          value={value ?? param.default ?? 0}
-          onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
+          value={value === null ? "" : (value ?? param.default ?? 0)}
+          onChange={(e) => onChange(e.target.value === "" ? (param.nullable ? "" : Number(e.target.value)) : Number(e.target.value))}
         />
       </div>
     )
@@ -148,6 +149,9 @@ export default function Research() {
 
   // 市场与撮合
   const [markets, setMarkets] = React.useState<any[]>([])
+  const [marketCode, setMarketCode] = React.useState("CN")
+  const [marketCfg, setMarketCfg] = React.useState<Record<string, any>>({})
+  const [marketOverrides, setMarketOverrides] = React.useState<Record<string, any>>({})
   const [validateCfg, setValidateCfg] = React.useState<Record<string, any>>({})
   const [validateReport, setValidateReport] = React.useState<any>(null)
   const [execCfg, setExecCfg] = React.useState<Record<string, any>>({})
@@ -188,6 +192,11 @@ export default function Research() {
   ], null, 2))
   const [govResult, setGovResult] = React.useState<any>(null)
   const [pitResult, setPitResult] = React.useState<any>(null)
+
+  // 实验注册表
+  const [expCfg, setExpCfg] = React.useState<Record<string, any>>({})
+  const [expData, setExpData] = React.useState<any>(null)
+  const [expDetail, setExpDetail] = React.useState<any>(null)
 
   // 队列
   const [queueCfg, setQueueCfg] = React.useState<Record<string, any>>({})
@@ -230,15 +239,34 @@ export default function Research() {
       setGovCfg(initParams(c.governance_params))
       setKbCfg(initParams(c.knowledge_params))
       setQueueCfg(initParams(c.queue_params))
+      setExpCfg(initParams(c.experiment_params))
       const defaultSource = ((c.knowledge_params || []) as ParamDef[]).find((p: ParamDef) => p.key === "source")?.default
       if (defaultSource) setKbForm((f) => ({ ...f, source: String(defaultSource) }))
     }).catch(() => {})
-    api.markets().then((d) => setMarkets(d.items || [])).catch(() => {})
+    api.markets().then((d) => {
+      setMarkets(d.items || [])
+      setMarketOverrides(d.overrides || {})
+    }).catch(() => {})
     loadKnowledge().catch(() => {})
     loadQueue().catch(() => {})
+    api.experimentsList().then(setExpData).catch(() => {})
     // 仅在挂载时初始化一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const marketFields = (catalog?.market_rule_fields || []) as ParamDef[]
+  const marketItem = markets.find((m) => m.code === marketCode)
+
+  React.useEffect(() => {
+    if (!marketItem || marketFields.length === 0) return
+    const cfg: Record<string, any> = {}
+    marketFields.forEach((f) => {
+      const v = marketItem[f.key]
+      if (f.key === "holidays") cfg[f.key] = (v || []).join(", ")
+      else cfg[f.key] = v ?? (f.nullable ? "" : f.default)
+    })
+    setMarketCfg(cfg)
+  }, [marketItem?.code, markets.length, catalog])
 
   const run = async (fn: () => Promise<void>) => {
     setError("")
@@ -299,6 +327,7 @@ export default function Research() {
           <TabsTrigger value="kb"><BookOpen className="mr-1 h-4 w-4" />因子知识库</TabsTrigger>
           <TabsTrigger value="gov"><Database className="mr-1 h-4 w-4" />数据治理</TabsTrigger>
           <TabsTrigger value="queue"><ListChecks className="mr-1 h-4 w-4" />异步队列</TabsTrigger>
+          <TabsTrigger value="exp"><FileText className="mr-1 h-4 w-4" />实验追踪</TabsTrigger>
         </TabsList>
 
         <TabsContent value="robust">
@@ -401,6 +430,60 @@ export default function Research() {
                       ))}
                     </TableBody>
                   </Table>
+                </div>
+                <div className="space-y-2 rounded-md border p-3">
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div>
+                      <Label className="text-[11px]">维护规则的市场</Label>
+                      <select
+                        className="mt-1 block h-8 rounded-md border bg-background px-2 text-xs"
+                        value={marketCode}
+                        onChange={(e) => setMarketCode(e.target.value)}
+                      >
+                        {(catalog?.markets || markets).map((m: any) => (
+                          <option key={m.code} value={m.code}>{m.code} · {m.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <ParamsGrid
+                      params={marketFields.map((f) => ({
+                        ...f,
+                        label: f.label + (marketOverrides?.[marketCode] && Object.prototype.hasOwnProperty.call(marketOverrides[marketCode], f.key) ? "（已覆盖）" : ""),
+                      }))}
+                      values={marketCfg}
+                      onChange={setMarketCfg}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => run(async () => {
+                      const changes: Record<string, any> = {}
+                      marketFields.forEach((f) => {
+                        const v = marketCfg[f.key]
+                        changes[f.key] = f.nullable && v === "" ? null : v
+                      })
+                      const d = await api.marketsUpdate({ code: marketCode, changes: Object.fromEntries(
+                        Object.entries(changes).filter(([k]) => JSON.stringify(changes[k]) !== JSON.stringify(
+                          marketItem?.[k] === undefined ? null : (k === "holidays" ? (marketItem?.holidays || []).join(", ") : marketItem?.[k])
+                        ))
+                      ) })
+                      setMarkets(d.items || [])
+                      const fresh = await api.markets()
+                      setMarkets(fresh.items || [])
+                      setMarketOverrides(fresh.overrides || {})
+                    })}><Save className="mr-1 h-4 w-4" />保存市场规则</Button>
+                    <Button size="sm" variant="outline" onClick={() => run(async () => {
+                      await api.marketsReset({ code: marketCode })
+                      const fresh = await api.markets()
+                      setMarkets(fresh.items || [])
+                      setMarketOverrides(fresh.overrides || {})
+                    })}><RefreshCw className="mr-1 h-4 w-4" />重置该市场</Button>
+                    <Button size="sm" variant="outline" onClick={() => run(async () => {
+                      await api.marketsReset({})
+                      const fresh = await api.markets()
+                      setMarkets(fresh.items || [])
+                      setMarketOverrides(fresh.overrides || {})
+                    })}>重置全部</Button>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
                   <ParamsGrid params={catalog?.market_validate_params} values={validateCfg} onChange={setValidateCfg} />
@@ -716,7 +799,7 @@ export default function Research() {
                   let payload: any = {}
                   if (jobType === "robustness") {
                     payload = {
-                      returns: sampleReturns(),
+                      returns: returnsText.trim() ? JSON.parse(returnsText) : sampleReturns(),
                       n_trials: Number(robustCfg.n_trials ?? 1),
                       n_splits: Number(robustCfg.n_splits ?? 8),
                       annualization: Number(robustCfg.annualization ?? 252),
@@ -776,6 +859,67 @@ export default function Research() {
                   <pre className="overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">{JSON.stringify(jobDetail, null, 2)}</pre>
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="exp">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle className="text-base">实验注册表（experiment.json）</CardTitle>
+                <CardDescription>
+                  只读浏览训练运行产出的实验清单：状态、参数指纹、数据集指纹与结果。
+                  共 {expData?.total ?? 0} 条，状态计数 {JSON.stringify(expData?.counts || {})}
+                </CardDescription>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => run(async () => {
+                const d = await api.experimentsList({
+                  limit: expCfg.limit ?? 50,
+                  status: expCfg.status || undefined,
+                  query: expCfg.query || undefined,
+                })
+                setExpData(d)
+              })}><RefreshCw className="mr-1 h-4 w-4" />刷新实验列表</Button>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <ParamsGrid params={catalog?.experiment_params} values={expCfg} onChange={setExpCfg} />
+              <div className="overflow-auto">
+                <Table>
+                  <TableHeader><TableRow>
+                    <TableHead>运行目录</TableHead><TableHead>状态</TableHead>
+                    <TableHead>开始时间</TableHead><TableHead>结束时间</TableHead>
+                    <TableHead>算法 / 口径</TableHead><TableHead>参数指纹</TableHead>
+                    <TableHead>结果 / 错误</TableHead><TableHead />
+                  </TableRow></TableHeader>
+                  <TableBody>
+                    {(expData?.items || []).map((e: any) => (
+                      <TableRow key={e.path}>
+                        <TableCell className="font-mono text-[11px]">{e.run_dir}</TableCell>
+                        <TableCell><Badge variant={e.status === "failed" ? "destructive" : "secondary"}>{e.status || "unknown"}</Badge></TableCell>
+                        <TableCell className="text-[11px]">{e.started_at || "—"}</TableCell>
+                        <TableCell className="text-[11px]">{e.finished_at || "—"}</TableCell>
+                        <TableCell className="text-xs">{e.parameters?.algorithm || "—"} / {e.parameters?.mode || "—"}</TableCell>
+                        <TableCell className="font-mono text-[10px]">{String(e.fingerprints?.parameters_sha256 || "").slice(0, 12)}</TableCell>
+                        <TableCell className="max-w-[220px] truncate text-[11px]">
+                          {e.error || (e.result ? JSON.stringify(e.result).slice(0, 120) : "—")}
+                        </TableCell>
+                        <TableCell>
+                          <Button variant="ghost" size="sm" onClick={() => run(async () => {
+                            const d = await api.experimentDetail(e.path)
+                            setExpDetail(d)
+                          })}>详情</Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              {(expData?.items || []).length === 0 && (
+                <p className="text-xs text-muted-foreground">暂无实验记录（运行 RL 训练后会在 out 目录生成 experiment.json）。</p>
+              )}
+              {expDetail && <JsonBlock value={expDetail} title={`实验详情：${expDetail.path}`} />}
+              {expData && <JsonBlock value={expData} title="实验列表完整输出 JSON" />}
             </CardContent>
           </Card>
         </TabsContent>

@@ -90,8 +90,32 @@ TASKS_DIR = DEMO_DIR / "tasks"
 TASKS_DIR.mkdir(exist_ok=True)
 KNOWLEDGE_PATH = OUT_DIR / "knowledge_base.json"
 QUEUE_DIR = OUT_DIR / "queue"
+MARKET_RULES_PATH = OUT_DIR / "market_rules.json"
 _QUEUE: PersistentTaskQueue | None = None
 _QUEUE_LOCK = threading.Lock()
+
+
+def _load_persisted_market_rules() -> None:
+    """启动时恢复前端维护过的市场规则；损坏文件不阻塞启动。"""
+    if not MARKET_RULES_PATH.exists():
+        return
+    try:
+        from single_asset.markets import load_market_overrides
+        data = json.loads(MARKET_RULES_PATH.read_text(encoding="utf-8"))
+        load_market_overrides(data)
+    except Exception as ex:  # noqa: BLE001
+        print(f"[warn] 读取 {MARKET_RULES_PATH.name} 失败，使用默认市场规则: {ex}")
+
+
+_load_persisted_market_rules()
+
+
+def _persist_market_rules() -> None:
+    from single_asset.markets import dump_market_overrides
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = MARKET_RULES_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(dump_market_overrides(), ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(MARKET_RULES_PATH)
 
 
 # ===========================================================================
@@ -190,6 +214,15 @@ class RobustnessRequest(BaseModel):
 class MarketValidateRequest(BaseModel):
     market: str = "CN"
     data: str = ""
+
+
+class MarketUpdateRequest(BaseModel):
+    code: str
+    changes: Dict[str, Any] = Field(default_factory=dict)
+
+
+class MarketResetRequest(BaseModel):
+    code: str = ""
 
 
 class ExecutionSimulateRequest(BaseModel):
@@ -365,6 +398,8 @@ def get_catalog():
     # 全局配置可能被前端在运行时修改，动态刷新以免返回模块加载时的旧快照
     catalog = dict(CATALOG)
     catalog["global_config"] = config_store.schema_for_catalog()
+    from single_asset.markets import list_markets
+    catalog["markets"] = list_markets()
     return catalog
 
 
@@ -1630,10 +1665,51 @@ def backtest_run(req: BacktestRequest):
 
         open_cost = float(req.params.get("open_cost", 0.0015))
         close_cost = float(req.params.get("close_cost", 0.0015))
+        cost_model = str(req.params.get("cost_model", "flat") or "flat")
+        market = str(req.params.get("market", "CN") or "CN")
+        slippage_bps = float(req.params.get("slippage_bps", 0.0) or 0.0)
+        capital = float(req.params.get("capital", 1000000.0) or 1000000.0)
+        if capital <= 0:
+            raise ValueError("capital 必须为正数")
         turnover = np.abs(np.diff(np.concatenate([[0], pos])))
-        cost = turnover * (open_cost + close_cost)
+        delta_pos = np.diff(np.concatenate([[0.0], pos]))
+        if cost_model == "market":
+            from single_asset.markets import market_fees
+            cost = np.zeros_like(turnover, dtype=float)
+            fee_totals = {"commission": 0.0, "stamp_duty": 0.0, "transfer_fee": 0.0, "total_fee": 0.0}
+            for t in range(len(delta_pos)):
+                d = float(delta_pos[t])
+                if abs(d) <= 1e-12:
+                    continue
+                notional = abs(d) * capital
+                side = "buy" if d > 0 else "sell"
+                fees = market_fees(side, notional, market)
+                for k in fee_totals:
+                    fee_totals[k] += fees[k]
+                cost[t] = fees["total_fee"] / capital + abs(d) * slippage_bps / 1e4
+            cost_detail = {
+                "cost_model": "market",
+                "market": market,
+                "capital": capital,
+                "slippage_bps": slippage_bps,
+                "fees": {k: round(v, 4) for k, v in fee_totals.items()},
+                "total_cost": round(float(cost.sum()), 6),
+                "effective_cost_rate": round(float(cost.sum() / max(turnover.sum(), 1e-9)), 6),
+                "turnover": round(float(turnover.sum()), 4),
+            }
+        elif cost_model == "flat":
+            cost = turnover * (open_cost + close_cost)
+            cost_detail = {
+                "cost_model": "flat",
+                "open_cost": open_cost,
+                "close_cost": close_cost,
+                "total_cost": round(float(cost.sum()), 6),
+                "turnover": round(float(turnover.sum()), 4),
+            }
+        else:
+            raise ValueError(f"未知 cost_model: {cost_model}（可选 flat / market）")
         strat_ret = pos * ret - cost
-        tracer.mark("apply_cost", f"open={open_cost} close={close_cost}")
+        tracer.mark("apply_cost", json.dumps(cost_detail, ensure_ascii=False))
 
         equity = np.cumprod(1 + strat_ret)
         bench = np.cumprod(1 + ret)
@@ -1689,6 +1765,7 @@ def backtest_run(req: BacktestRequest):
             "logs": logs,
             "trace": trace,
             "robustness": robustness,
+            "cost_detail": cost_detail,
         }
     except Exception as ex:
         return {"ok": False, "error": f"{type(ex).__name__}: {ex}",
@@ -1756,8 +1833,32 @@ def robustness_analyze(req: RobustnessRequest):
 
 @app.get("/api/markets")
 def markets_list():
-    from single_asset.markets import list_markets
-    return {"items": list_markets()}
+    from single_asset.markets import list_markets, dump_market_overrides
+    return {"items": list_markets(), "overrides": dump_market_overrides()}
+
+
+@app.post("/api/markets/update")
+def markets_update(req: MarketUpdateRequest):
+    """维护市场规则（费率/交易单位/涨跌停/节假日等），落盘持久化。"""
+    from single_asset.markets import MarketError, update_market_rules, list_markets
+    try:
+        item = update_market_rules(req.code, req.changes)
+        _persist_market_rules()
+        return {"ok": True, "item": item, "items": list_markets()}
+    except MarketError as ex:
+        raise HTTPException(400, str(ex))
+
+
+@app.post("/api/markets/reset")
+def markets_reset(req: MarketResetRequest):
+    """重置市场规则覆盖（code 为空则重置全部）。"""
+    from single_asset.markets import MarketError, reset_market_rules, list_markets
+    try:
+        reset_market_rules(req.code or None)
+        _persist_market_rules()
+        return {"ok": True, "items": list_markets()}
+    except MarketError as ex:
+        raise HTTPException(400, str(ex))
 
 
 @app.post("/api/markets/validate")
@@ -1876,6 +1977,90 @@ def data_universe_apply(req: UniverseApplyRequest):
         raise
     except Exception as ex:
         raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+# ---- 实验注册表（只读：浏览训练产出的 experiment.json）----
+def _experiment_root() -> Path:
+    return OUT_DIR.resolve()
+
+
+def _experiment_items(limit: int = 50, status: str = "", query: str = "") -> Dict[str, Any]:
+    root = _experiment_root()
+    items: List[Dict[str, Any]] = []
+    if root.exists():
+        for path in root.rglob("experiment.json"):
+            try:
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(manifest, dict):
+                continue
+            rel = path.relative_to(root).as_posix()
+            run_dir = path.parent.relative_to(root).as_posix()
+            item = {
+                "path": rel,
+                "run_dir": run_dir,
+                "schema_version": manifest.get("schema_version"),
+                "status": manifest.get("status"),
+                "started_at": manifest.get("started_at"),
+                "finished_at": manifest.get("finished_at"),
+                "parameters": manifest.get("parameters") or {},
+                "environment": manifest.get("environment") or {},
+                "dataset": manifest.get("dataset") or {},
+                "fingerprints": manifest.get("fingerprints") or {},
+                "result": manifest.get("result"),
+                "error": manifest.get("error"),
+            }
+            if status and item["status"] != status:
+                continue
+            if query:
+                haystack = " ".join([
+                    rel,
+                    json.dumps(item["parameters"], ensure_ascii=False),
+                    str(item["status"] or ""),
+                ]).lower()
+                if query.lower() not in haystack:
+                    continue
+            items.append(item)
+    counts: Dict[str, int] = {}
+    for it in items:
+        key = str(it.get("status"))
+        counts[key] = counts.get(key, 0) + 1
+    items.sort(key=lambda x: str(x.get("started_at") or ""), reverse=True)
+    return {
+        "ok": True,
+        "total": len(items),
+        "counts": counts,
+        "items": items[: max(1, int(limit))],
+    }
+
+
+@app.get("/api/experiments")
+def experiments_list(limit: int = 50, status: str = "", query: str = ""):
+    try:
+        return _experiment_items(limit=limit, status=status, query=query)
+    except Exception as ex:
+        raise HTTPException(400, f"{type(ex).__name__}: {ex}")
+
+
+@app.get("/api/experiments/detail")
+def experiment_detail(path: str):
+    from single_asset.experiment_registry import ExperimentRegistry
+    root = _experiment_root()
+    target = (root / Path(path).name if "/" not in path and "\\" not in path else (root / path)).resolve()
+    if target.is_dir():
+        target = target / "experiment.json"
+    try:
+        target.relative_to(root)
+    except ValueError:
+        raise HTTPException(400, "实验路径必须位于 out 目录内")
+    if not target.is_file():
+        raise HTTPException(404, f"实验记录不存在: {path}")
+    try:
+        manifest = json.loads(target.read_text(encoding="utf-8"))
+    except Exception as ex:
+        raise HTTPException(400, f"实验记录解析失败: {ex}")
+    return {"ok": True, "path": target.relative_to(root).as_posix(), "manifest": manifest}
 
 
 @app.get("/api/knowledge/list")

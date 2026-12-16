@@ -840,3 +840,12 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - 方法对比页表格补齐 `rank_ic` 列，并增加完整对比输出 JSON。
 - 研究页异步队列提交 backtest 任务时按 catalog.backtest_params 生成完整默认参数 payload，修复此前空 payload 导致任务失败；知识库新增「刷新统计」调用 `/api/knowledge/stats`。
 - 新增契约测试守护 `backtest_params` 全部被 `backtest_run` 消费，以及回测响应稳健性字段完整性；新增前端测试覆盖稳健性卡片、对比页 RankIC 与队列 backtest payload。
+
+
+### 18.3 市场规则可维护、回测市场成本模型与实验追踪
+
+- **市场规则由前端维护**：`single_asset/markets.py` 增加字段定义 `MARKET_RULE_FIELDS`、类型/范围校验的 `update_market_rules`、`load/dump_market_overrides` 与 `reset_market_rules`；新增 `POST /api/markets/update`、`POST /api/markets/reset`，覆盖值原子写入 `out/market_rules.json` 并在启动时恢复；catalog 每次请求动态返回最新 `markets` 与 `market_rule_fields`。
+- **回测市场成本模型**：`backtest_run` 新增 `cost_model`（flat/market）、`market`、`slippage_bps`、`capital`，market 模型按市场规则逐日计算佣金/最低佣金/印花税/过户费与滑点，响应新增 `cost_detail`；`BACKTEST_PARAMS` 补齐参数并用 `showWhen` 控制显隐；回测页新增「交易成本明细」卡片。
+- **实验追踪**：新增 `GET /api/experiments` 与 `GET /api/experiments/detail`（路径严格限制在 out 目录内），暴露训练产出的 `experiment.json` 全部字段；研究页新增「实验追踪」标签页（catalog.experiment_params 驱动筛选、列表、详情 JSON）。
+- **队列稳健性 payload**：研究页提交异步稳健性任务时优先使用用户输入的收益序列，空时才回退示例收益。
+- **测试**：新增市场规则校验/持久化/费用联动测试、回测 market 成本模型测试、实验查询与路径穿越防护测试；契约测试新增 market_rule_fields 完整覆盖市场规则字段、前端消费 market_rule_fields 与 experiment_params；前端新增市场规则编辑与实验追踪测试。

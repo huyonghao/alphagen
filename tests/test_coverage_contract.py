@@ -197,3 +197,16 @@ def test_backtest_params_consumed_by_backend():
     for p in CATALOG["backtest_params"]:
         key = p["key"]
         assert f'"{key}"' in src or f"'{key}'" in src, f"backtest_params.{key} 未被 backtest_run 消费"
+
+
+def test_market_rule_fields_cover_market_spec_and_are_rendered():
+    """市场规则的每个字段都必须登记到 catalog.market_rule_fields 并由前端渲染/维护。"""
+    from web.api.catalog import CATALOG
+
+    spec_keys = set(CATALOG["markets"][0]) - {"code"}
+    field_keys = {f["key"] for f in CATALOG["market_rule_fields"]}
+    assert spec_keys == field_keys, f"市场规则字段未完整暴露: {spec_keys ^ field_keys}"
+    tsx = RESEARCH_TSX.read_text(encoding="utf-8")
+    assert "market_rule_fields" in tsx, "研究页未由 catalog.market_rule_fields 动态渲染市场规则"
+    assert "marketsUpdate" in tsx and "marketsReset" in tsx, "研究页缺少市场规则维护接口调用"
+    assert "catalog?.experiment_params" in tsx, "研究页未消费 catalog.experiment_params"

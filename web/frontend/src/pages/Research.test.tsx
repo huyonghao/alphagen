@@ -20,11 +20,15 @@ vi.mock("@/lib/api", () => ({
     corporateActionsApply: vi.fn(),
     universeApply: vi.fn(),
     marketsValidate: vi.fn(),
+    marketsUpdate: vi.fn(),
+    marketsReset: vi.fn(),
     knowledgeSearch: vi.fn(),
     knowledgeUpdate: vi.fn(),
     knowledgeImportPool: vi.fn(),
     knowledgeStats: vi.fn(),
     queueJob: vi.fn(),
+    experimentsList: vi.fn(),
+    experimentDetail: vi.fn(),
   },
 }))
 
@@ -69,6 +73,17 @@ const mockCatalog = {
     { key: "market", label: "校验市场", type: "select", default: "CN", options: ["CN", "HK", "US"] },
     { key: "data", label: "数据文件名", type: "str", default: "" },
   ],
+  experiment_params: [
+    { key: "limit", label: "返回条数上限", type: "int", default: 50 },
+    { key: "status", label: "状态筛选", type: "select", default: "", options: ["", "completed"] },
+    { key: "query", label: "关键字", type: "str", default: "" },
+  ],
+  market_rule_fields: [
+    { key: "lot_size", label: "最小交易单位", type: "int", default: 100, min: 1, max: 1000000 },
+    { key: "commission_rate", label: "佣金率", type: "float", default: 0.0003, min: 0, max: 0.01 },
+    { key: "price_limit_pct", label: "涨跌停幅度(空=无限制)", type: "float", default: null, nullable: true },
+  ],
+  markets: [{ code: "CN", name: "中国 A 股" }],
   knowledge_categories: [{ key: "momentum", name: "动量趋势" }],
 }
 
@@ -77,6 +92,18 @@ function setupMocks() {
   ;(api.markets as any).mockResolvedValue({ items: [{ code: "CN", name: "中国 A 股", currency: "CNY", settlement: "T+1", lot_size: 100, price_limit_pct: 0.1 }] })
   ;(api.knowledgeList as any).mockResolvedValue({ items: [], stats: { total: 0 }, })
   ;(api.queueStatus as any).mockResolvedValue({ stats: { queued: 0, running: 0, total: 1 }, jobs: [{ id: "job1", type: "robustness", status: "succeeded", priority: 0, created_at: "2026-01-01" }] })
+  ;(api.experimentsList as any).mockResolvedValue({
+    ok: true, total: 1, counts: { completed: 1 },
+    items: [{
+      path: "20191231/run_a/experiment.json", run_dir: "20191231/run_a", status: "completed",
+      started_at: "2026-01-01T00:00:00Z", finished_at: "2026-01-01T01:00:00Z",
+      parameters: { algorithm: "single_asset_rl", mode: "single" },
+      fingerprints: { parameters_sha256: "abcdef1234567890" }, result: { ic: 0.05 }, error: null,
+    }],
+  })
+  ;(api.experimentDetail as any).mockResolvedValue({
+    ok: true, path: "20191231/run_a/experiment.json", manifest: { status: "completed", result: { ic: 0.05 } },
+  })
 }
 
 describe("Research 页面", () => {
@@ -154,6 +181,36 @@ describe("Research 页面", () => {
       job_type: "backtest",
       payload: expect.objectContaining({ expression: "", data: "", params: expect.any(Object) }),
     })))
+  })
+
+  it("实验追踪页展示实验列表与详情", async () => {
+    render(<Research />)
+    fireEvent.mouseDown(screen.getByText("实验追踪"))
+    fireEvent.click(screen.getByText("实验追踪"))
+    await waitFor(() => expect(screen.getByText("20191231/run_a")).toBeInTheDocument())
+    expect(screen.getByText("single_asset_rl / single")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("详情"))
+    await waitFor(() => expect(api.experimentDetail).toHaveBeenCalledWith("20191231/run_a/experiment.json"))
+    await waitFor(() => expect(screen.getByText(/实验详情/)).toBeInTheDocument())
+  })
+
+  it("支持维护市场规则并调用更新/重置接口", async () => {
+    ;(api.marketsUpdate as any).mockResolvedValue({ ok: true, items: [] })
+    ;(api.marketsReset as any).mockResolvedValue({ ok: true, items: [] })
+    render(<Research />)
+    await waitFor(() => expect(screen.getByText("填入示例收益")).toBeInTheDocument())
+    fireEvent.mouseDown(screen.getByText("市场与撮合"))
+    fireEvent.click(screen.getByText("市场与撮合"))
+    await waitFor(() => expect(screen.getByText("最小交易单位")).toBeInTheDocument())
+    const label = screen.getByText("最小交易单位")
+    const input = label.parentElement!.querySelector("input") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "200" } })
+    fireEvent.click(screen.getByText("保存市场规则"))
+    await waitFor(() => expect(api.marketsUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      code: "CN", changes: expect.objectContaining({ lot_size: 200 }),
+    })))
+    fireEvent.click(screen.getByText("重置该市场"))
+    await waitFor(() => expect(api.marketsReset).toHaveBeenCalledWith({ code: "CN" }))
   })
 
   it("市场校验与执行模拟调用接口", async () => {

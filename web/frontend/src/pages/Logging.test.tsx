@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { LOG_LEVEL_STYLE, LogViewer } from './Mining'
-import { BacktestTrace, RobustnessCard } from './Backtest'
+import { BacktestTrace, RobustnessCard, CostDetailCard } from './Backtest'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -109,5 +109,20 @@ describe('RobustnessCard 稳健性字段展示', () => {
   it('无 robustness 时不渲染', () => {
     const { container } = render(<RobustnessCard robustness={null} />)
     expect(container.firstChild).toBeNull()
+  })
+})
+
+
+describe('CostDetailCard 交易成本明细', () => {
+  it('展示 market 模型全部成本字段', () => {
+    render(<CostDetailCard detail={{
+      cost_model: 'market', market: 'CN', capital: 1000000, slippage_bps: 2,
+      turnover: 12.5, total_cost: 0.015, effective_cost_rate: 0.0012,
+      fees: { commission: 100, stamp_duty: 50, transfer_fee: 1, total_fee: 151 },
+    }} />)
+    expect(screen.getByText('market')).toBeTruthy()
+    expect(screen.getByText('0.0012')).toBeTruthy()
+    expect(screen.getByText('151')).toBeTruthy()
+    expect(screen.getByText('CN')).toBeTruthy()
   })
 })
