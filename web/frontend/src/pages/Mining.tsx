@@ -8,14 +8,12 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import { Slider } from "@/components/ui/slider"
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
-import { api, type Catalog, type MethodDef, type ParamDef } from "@/lib/api"
+import { api, type Catalog, type MethodDef } from "@/lib/api"
+import { ParamControl, JsonBlock } from "@/components/ParamControls"
 
 const STATUS: Record<string, { label: string; variant: any }> = {
   done: { label: "已完成", variant: "success" },
@@ -363,101 +361,6 @@ export function LogViewer({ detail }: { detail: any }) {
   )
 }
 
-function ParamControl({ param, value, files, onChange }: { param: ParamDef; value: any; files: string[]; onChange: (v: any) => void }) {
-  const label = (
-    <div className="mb-1.5 flex items-start gap-1">
-      <Label className="text-xs">{param.label}</Label>
-      {param.required && <span className="text-red-500">*</span>}
-    </div>
-  )
-  const help = <p className="mt-1 text-[10px] leading-tight text-muted-foreground">{param.desc}</p>
-
-  let control: React.ReactNode
-  if (param.type === "bool") {
-    control = (
-      <div className="flex items-center gap-2">
-        <Switch checked={!!value} onCheckedChange={onChange} />
-        <span className="text-xs text-muted-foreground">{value ? "开启" : "关闭"}</span>
-      </div>
-    )
-  } else if (param.type === "select") {
-    control = (
-      <Select value={String(value)} onValueChange={onChange}>
-        <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          {param.options?.map((o) => <SelectItem key={o} value={o} className="text-xs">{param.option_labels?.[o] ?? o}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    )
-  } else if (param.type === "datafile") {
-    control = (
-      <div className="space-y-1">
-        <Input
-          className="h-8 text-xs font-mono"
-          placeholder="选择或输入数据文件路径"
-          value={value || ""}
-          onChange={(e) => onChange(e.target.value)}
-        />
-        {files.length > 0 && (
-          <Select value={value || undefined} onValueChange={onChange}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="从已上传数据中选择…" /></SelectTrigger>
-            <SelectContent>
-              {files.map((f) => <SelectItem key={f} value={f} className="text-xs font-mono">{f}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        )}
-      </div>
-    )
-  } else if (param.type === "int" || param.type === "float") {
-    const isStep = param.min !== undefined && param.max !== undefined && param.step !== undefined &&
-      (param.max - param.min) / param.step <= 20
-    if (isStep && param.type === "float") {
-      control = (
-        <div className="space-y-1">
-          <div className="flex items-center gap-3">
-            <Slider
-              value={[value ?? param.default]}
-              min={param.min} max={param.max} step={param.step}
-              onValueChange={([v]) => onChange(v)}
-              className="flex-1"
-            />
-            <span className="w-14 text-right font-mono text-xs">{value ?? param.default}</span>
-          </div>
-        </div>
-      )
-    } else {
-      control = (
-        <Input
-          type="number"
-          className="h-8 text-xs"
-          value={value ?? ""}
-          min={param.min} max={param.max} step={param.step ?? 1}
-          onChange={(e) => onChange(param.type === "int" ? parseInt(e.target.value) || 0 : parseFloat(e.target.value) || 0)}
-        />
-      )
-    }
-  } else {
-    control = (
-      <Input
-        type={param.sensitive ? "password" : "text"}
-        className="h-8 text-xs font-mono"
-        value={value ?? ""}
-        placeholder={param.sensitive ? "留空则使用内置启发式生成器" : undefined}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    )
-  }
-
-  return (
-    <div>
-      {label}
-      {control}
-      {help}
-    </div>
-  )
-}
-
-
 /** 任务全量输出：展示后端任务字典中的元数据、参数、错误与 [RESULT_JSON] 解析结果。 */
 export function TaskOutput({ detail }: { detail: any }) {
   if (!detail) return null
@@ -499,13 +402,10 @@ export function TaskOutput({ detail }: { detail: any }) {
               </div>
             ))}
           </div>
-          <pre className="mt-2 max-h-64 overflow-auto rounded bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
+          <JsonBlock value={result} title="结果完整 JSON" className="mt-2 rounded bg-muted/40 p-2" />
         </div>
       )}
-      <details className="rounded-md bg-muted/30 p-2">
-        <summary className="cursor-pointer text-[11px] text-muted-foreground">任务完整输出 JSON</summary>
-        <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(detail, null, 2)}</pre>
-      </details>
+      <JsonBlock value={detail} title="任务完整输出 JSON" className="rounded-md bg-muted/30 p-2" />
     </div>
   )
 }

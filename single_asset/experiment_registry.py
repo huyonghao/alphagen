@@ -187,6 +187,25 @@ class ExperimentRegistry:
         registry.finish(result=result)
         return str(registry.path)
 
+    @classmethod
+    def finalize(
+        cls,
+        result: dict[str, Any],
+        base_dir: str | os.PathLike[str],
+        name: str,
+        *,
+        parameters: Mapping[str, Any],
+        data_path: str | os.PathLike[str] | None = None,
+        data_dates: tuple[str | None, str | None] | None = None,
+    ) -> dict[str, Any]:
+        """写入实验清单并打印统一 [RESULT_JSON] 结果行（各 CLI 入口共用）。"""
+        result["experiment_path"] = cls.record(
+            base_dir, name, parameters=parameters, result=result,
+            data_path=data_path, data_dates=data_dates,
+        )
+        print("[RESULT_JSON] " + json.dumps(result, ensure_ascii=False, default=str))
+        return result
+
     def fail(self, error: BaseException) -> None:
         manifest = self._read()
         manifest.update({

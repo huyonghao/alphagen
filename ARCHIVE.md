@@ -882,3 +882,12 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **撮合边界**：订单类型仅允许 market/limit（限价单必须带 limit_price）；最小交易单位取整导致的零股未成交单独标注原因，不再误报为流动性部分成交。
 - **参数目录化**：`fuyao_search_params` 登记标的检索 `limit`（1~50，默认 10），前端检索条数上限由 catalog 动态渲染并随请求发送；知识库新增表单的默认分类改为按 `catalog.knowledge_categories` 校准。
 - **测试**：新增 NaN/单列稳健性测试、评估参数 422 测试、订单类型/零股测试、fuyao 检索参数契约与前端测试。
+
+
+### 18.8 代码结构精简与 README 重写
+
+- **后端分层**：从 `web/api/main.py` 迁出请求模型到 `schemas.py`、路径/数据解析/写盘工具到 `paths.py`、训练任务运行时（命令构建、并发/超时、日志裁剪、`[RESULT_JSON]` 解析、持久化）到 `training.py`；`main.py` 只保留路由与服务编排，并保留既有测试依赖的符号导出（`_build_command`、`_run_task`、`_persist_task` 等），兼容运行时全局替换。
+- **CLI 去重**：`ExperimentRegistry.finalize` 统一「写实验清单 + 打印 `[RESULT_JSON]`」，GP/LLM、Alpha158+LGBM、Naive 入口复用同一实现。
+- **前端组件复用**：新增 `components/ParamControls.tsx`，集中实现 catalog 驱动的 `ParamControl` / `ParamsGrid` / `initParams` 与 `JsonBlock`；Mining、Research 及回测/对比/数据/表达式/因子池/设置页移除重复实现，统一 JSON 输出展示。
+- **契约测试同步**：参数渲染契约改指向共享控件文件，并断言 Mining/Research 均复用该组件。
+- **README**：重写为按「快速开始 / 数据 / 方法 / 研究能力 / API / 设计约定 / 目录 / 依赖 / 测试 / 维护」组织的精简版本，补充新的后端目录结构说明。

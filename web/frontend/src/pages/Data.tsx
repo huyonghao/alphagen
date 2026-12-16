@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 import { cn } from "@/lib/utils"
 
 type ModeReport = {
@@ -439,10 +440,7 @@ export function ValidationCard({ name, report }: { name: string; report: Validat
         </div>
         <ModeBlock title="单标的口径（时序 IC）" rep={report.single} bad={false} />
         <ModeBlock title="横截面口径（long 面板 IC）" rep={report.cross} bad={false} />
-        <details className="rounded-md bg-muted/30 p-2">
-          <summary className="cursor-pointer text-[11px] text-muted-foreground">校验报告完整输出 JSON</summary>
-          <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(report, null, 2)}</pre>
-        </details>
+        <JsonBlock value={report} title="校验报告完整输出 JSON" className="rounded-md bg-muted/30 p-2" />
       </CardContent>
     </Card>
   )

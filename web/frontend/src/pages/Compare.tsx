@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 import { pnlColorClass, pnlColorHex } from "@/lib/utils"
 
 const METHOD_META: Record<string, { full: string; desc: string; pros: string; cons: string }> = {
@@ -127,10 +128,7 @@ export default function Compare() {
           <CardDescription>后端返回的方法元数据与全部指标字段</CardDescription>
         </CardHeader>
         <CardContent>
-          <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
-            <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify({ note, items: data }, null, 2)}</pre>
-          </details>
+          <JsonBlock value={{ note, items: data }} title="展开 JSON" />
         </CardContent>
       </Card>
 

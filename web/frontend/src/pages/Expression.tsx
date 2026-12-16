@@ -16,6 +16,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 
 const OP_COLORS: Record<string, string> = {
   unary: "#7c3aed", binary: "#2563eb", rolling: "#0891b2", pair_rolling: "#ea580c",
@@ -260,20 +261,14 @@ export default function Expression() {
                 <CardDescription>包含后端返回的全部字段（IC / RankIC / ICIR / 因子统计 / 滚动序列）</CardDescription>
               </CardHeader>
               <CardContent>
-                <details>
-                  <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
-                  <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
-                </details>
+                <JsonBlock value={result} title="展开 JSON" />
               </CardContent>
             </Card>
           </>
         ) : result && !result.ok ? (
           <Card><CardContent className="space-y-2 pt-6">
             <div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div>
-            <details className="rounded-md bg-muted/30 p-2">
-              <summary className="cursor-pointer text-[11px] text-muted-foreground">错误详情 JSON（含 trace）</summary>
-              <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
-            </details>
+            <JsonBlock value={result} title="错误详情 JSON（含 trace）" className="rounded-md bg-muted/30 p-2" />
           </CardContent></Card>
         ) : (
           <Card>

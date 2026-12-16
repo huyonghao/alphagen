@@ -22,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 API_TS = REPO_ROOT / "web" / "frontend" / "src" / "lib" / "api.ts"
 MINING_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Mining.tsx"
 RESEARCH_TSX = REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Research.tsx"
+PARAMS_TSX = REPO_ROOT / "web" / "frontend" / "src" / "components" / "ParamControls.tsx"
 
 
 def _api_paths() -> list[str]:
@@ -74,7 +75,7 @@ def test_catalog_top_level_keys_declared_in_frontend_type():
 
 def test_all_param_types_renderable_by_frontend():
     """catalog 中用到的每种参数 type，前端 ParamControl 都必须有渲染分支。"""
-    tsx = MINING_TSX.read_text(encoding="utf-8")
+    tsx = PARAMS_TSX.read_text(encoding="utf-8")
     used_types = {p["type"] for m in CATALOG["methods"] for p in m["params"]}
     for group in (
         "backtest_params", "data_gen_params", "evaluate_params", "execution_params",
@@ -89,8 +90,9 @@ def test_all_param_types_renderable_by_frontend():
     )
     # 兜底 else 分支确实存在（str/sensitive 走这里）
     assert "param.sensitive" in tsx, "缺少 str/sensitive 参数的兜底渲染分支"
-    research = RESEARCH_TSX.read_text(encoding="utf-8")
-    assert "param.sensitive" in research, "Research 页缺少 str/sensitive 参数的兜底渲染分支"
+    for page in (MINING_TSX, RESEARCH_TSX):
+        content = page.read_text(encoding="utf-8")
+        assert "@/components/ParamControls" in content, f"{page.name} 未复用共享参数控件"
 
 
 def test_every_method_param_consumed_by_command():

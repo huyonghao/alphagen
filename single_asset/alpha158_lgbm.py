@@ -465,13 +465,11 @@ def main(argv=None) -> dict:
         result = run_cross_lgbm(**common, min_stocks=a.min_stocks)
     result["elapsed_sec"] = round(time.time() - t0, 2)
     from single_asset.experiment_registry import ExperimentRegistry
-    result["experiment_path"] = ExperimentRegistry.record(
-        a.save_dir, f"alpha158_lgbm_{a.mode}",
+    return ExperimentRegistry.finalize(
+        result, a.save_dir, f"alpha158_lgbm_{a.mode}",
         parameters={**vars(a), "elapsed_sec": result.get("elapsed_sec")},
-        result=result, data_path=a.data,
+        data_path=a.data,
     )
-    print("[RESULT_JSON] " + json.dumps(result, ensure_ascii=False, default=str))
-    return result
 
 
 if __name__ == "__main__":

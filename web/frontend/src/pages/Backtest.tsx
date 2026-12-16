@@ -9,6 +9,7 @@ import { Slider } from "@/components/ui/slider"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { api, type Catalog } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 import { pnlColorHex } from "@/lib/utils"
 
 export default function Backtest() {
@@ -150,10 +151,7 @@ export default function Backtest() {
                 <CardDescription>包含后端返回的全部字段（指标、净值、稳健性、轨迹与日志）</CardDescription>
               </CardHeader>
               <CardContent>
-                <details>
-                  <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
-                  <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
-                </details>
+                <JsonBlock value={result} title="展开 JSON" />
               </CardContent>
             </Card>
           </>

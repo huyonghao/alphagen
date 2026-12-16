@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 import { pnlColorClass } from "@/lib/utils"
 
 export default function Pool() {
@@ -189,10 +190,7 @@ export default function Pool() {
               <CardDescription>后端 pool/detail 返回的全部字段（含方法、口径说明与指标）</CardDescription>
             </CardHeader>
             <CardContent>
-              <details>
-                <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
-                <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(detail, null, 2)}</pre>
-              </details>
+              <JsonBlock value={detail} title="展开 JSON" />
             </CardContent>
           </Card>
         </div>

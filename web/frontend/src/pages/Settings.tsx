@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { api, type Catalog, type GlobalConfigItem } from "@/lib/api"
+import { JsonBlock } from "@/components/ParamControls"
 
 export default function Settings() {
   const [status, setStatus] = React.useState<any>(null)
@@ -218,10 +219,7 @@ export default function Settings() {
               <div className="rounded-md border p-2"><span className="text-muted-foreground">已保存因子池：</span><span className="font-mono">{status?.stats?.saved_pools ?? "—"}</span></div>
               <div className="rounded-md border p-2"><span className="text-muted-foreground">训练任务记录：</span><span className="font-mono">{status?.stats?.tasks ?? "—"}</span></div>
             </div>
-            <details className="mt-3 rounded-md bg-muted/30 p-2">
-              <summary className="cursor-pointer text-[11px] text-muted-foreground">系统状态完整输出 JSON</summary>
-              <pre className="mt-1 max-h-72 overflow-auto font-mono text-[10px]">{JSON.stringify(status, null, 2)}</pre>
-            </details>
+            <JsonBlock value={status} title="系统状态完整输出 JSON" className="mt-3 rounded-md bg-muted/30 p-2" />
           </CardContent>
         </Card>
       </TabsContent>
