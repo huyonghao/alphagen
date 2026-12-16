@@ -301,3 +301,32 @@ def test_fuyao_fetch_params_cover_request_and_are_rendered():
     tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Data.tsx").read_text(encoding="utf-8")
     assert "showWhen" in tsx and "p.type === \"bool\"" in tsx, "前端未支持 showWhen 条件显示与布尔参数"
     assert "fuyao 行情完整输出 JSON" in tsx, "前端未展示 fuyao 行情输出完整 JSON"
+
+
+def test_guard_boundaries_are_config_driven_and_frontend_maintained():
+    """资源/安全边界参数（请求体/表达式/存储/限流）必须在前端可维护，且部署级 env 不被覆盖。"""
+    from web.api import config_store
+    from web.api import main as M
+
+    guards = {
+        "GUARD_BODY_MAX_BYTES": "ALPHAGEN_MAX_BODY_BYTES",
+        "GUARD_EXPR_MAX_CHARS": "ALPHAGEN_MAX_EXPRESSION_CHARS",
+        "GUARD_UPLOAD_MAX_MB": "ALPHAGEN_MAX_UPLOAD_STORAGE_MB",
+        "GUARD_RATE_LIMIT_PER_MIN": "ALPHAGEN_RATE_LIMIT_PER_MIN",
+    }
+    for key, deploy_env in guards.items():
+        assert key in config_store.SCHEMA, f"边界参数未进入前端配置: {key}"
+        spec = config_store.SCHEMA[key]
+        # 注入名必须是 AG_* 内部名，不能与部署级 ALPHAGEN_* 同名，
+        # 否则 apply_to_env() 会用前端值覆盖容器部署级配置。
+        assert spec["env"].startswith("AG_") and spec["env"] != deploy_env
+        assert "min" in spec and "max" in spec, f"边界参数缺少范围约束: {key}"
+
+    # 读取函数确实消费前端配置键（部署级 env 未设置时）
+    main_src = (REPO_ROOT / "web" / "api" / "main.py").read_text(encoding="utf-8")
+    for key in guards:
+        assert f'"{key}"' in main_src, f"读取函数未消费前端配置键: {key}"
+
+    # 前端设置页由 schema 动态渲染并有 GUARD_ 分组卡片
+    tsx = (REPO_ROOT / "web" / "frontend" / "src" / "pages" / "Settings.tsx").read_text(encoding="utf-8")
+    assert 'startsWith("GUARD_")' in tsx, "设置页未分组展示资源与安全边界配置"

@@ -121,12 +121,27 @@ app.add_middleware(
 # ---- 请求体大小上限（JSON 接口）----
 # 浏览器 fetch 发送 JSON 会带 Content-Length，但攻击者可改用 chunked；
 # 这里按实际读取字节累计计数（上限内缓冲后重放），超限立即返回 413。
-def _max_body_bytes() -> int:
-    raw = os.getenv("ALPHAGEN_MAX_BODY_BYTES", "").strip()
+def _guard_setting(env_name: str, cfg_key: str, fallback: int, minimum: int) -> int:
+    """资源/安全边界：部署级 ALPHAGEN_* 环境变量优先，否则读前端运行时配置；非法值安全回退。
+
+    与 training._task_setting 同构。部署级 env 与 config 内部的 AG_* 注入名刻意不同，
+    避免 apply_to_env() 用前端值覆盖容器注入的部署级配置。
+    """
+    raw = os.getenv(env_name)
+    if raw is None or str(raw).strip() == "":
+        try:
+            raw = config_store.load_config().get(cfg_key, fallback)
+        except Exception:  # noqa: BLE001
+            raw = fallback
     try:
-        return max(1024, int(raw)) if raw else 16 * 1024 * 1024
-    except ValueError:
-        return 16 * 1024 * 1024
+        return max(minimum, int(raw))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _max_body_bytes() -> int:
+    return _guard_setting("ALPHAGEN_MAX_BODY_BYTES", "GUARD_BODY_MAX_BYTES",
+                          16 * 1024 * 1024, 1024)
 
 
 class _BodySizeLimitMiddleware:
@@ -498,11 +513,7 @@ def _gated(func):
 
 
 def _expression_max_chars() -> int:
-    raw = os.getenv("ALPHAGEN_MAX_EXPRESSION_CHARS", "").strip()
-    try:
-        return max(64, int(raw)) if raw else 2000
-    except ValueError:
-        return 2000
+    return _guard_setting("ALPHAGEN_MAX_EXPRESSION_CHARS", "GUARD_EXPR_MAX_CHARS", 2000, 64)
 
 
 def _allowed_operator_names():
@@ -580,12 +591,8 @@ def _read_frame_cached(path: Path):
 
 # ---- 上传/生成数据的总存储配额与写操作限流 ----
 def _upload_storage_limit_bytes() -> int:
-    raw = os.getenv("ALPHAGEN_MAX_UPLOAD_STORAGE_MB", "").strip()
-    try:
-        mb = int(raw) if raw else 1024
-    except ValueError:
-        mb = 1024
-    return max(1, mb) * 1024 * 1024
+    mb = _guard_setting("ALPHAGEN_MAX_UPLOAD_STORAGE_MB", "GUARD_UPLOAD_MAX_MB", 1024, 1)
+    return mb * 1024 * 1024
 
 
 def _data_dir_usage_bytes(data_dir: Path | None = None) -> int:
@@ -614,11 +621,7 @@ def _ensure_storage_quota(additional_bytes: int = 0) -> None:
 
 
 def _rate_limit_per_min() -> int:
-    raw = os.getenv("ALPHAGEN_RATE_LIMIT_PER_MIN", "").strip()
-    try:
-        return max(0, int(raw)) if raw else 0
-    except ValueError:
-        return 0
+    return _guard_setting("ALPHAGEN_RATE_LIMIT_PER_MIN", "GUARD_RATE_LIMIT_PER_MIN", 0, 0)
 
 
 _RATE_LOCK = threading.Lock()

@@ -176,7 +176,7 @@ export default function Settings() {
               <CardDescription>对应 alphagen/config.py · 保存后训练自动生效，无需改源码</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {Object.entries(schema).filter(([k]) => !k.startsWith("TASK_")).map(([k, item]) => (
+              {Object.entries(schema).filter(([k]) => !k.startsWith("TASK_") && !k.startsWith("GUARD_")).map(([k, item]) => (
                 <div key={k} className="space-y-1 rounded-lg border p-3">
                   <div className="flex items-center justify-between gap-2">
                     <p className="font-mono text-xs font-semibold">{k}</p>
@@ -253,6 +253,39 @@ export default function Settings() {
               ))}
               {Object.keys(schema).filter((k) => k.startsWith("TASK_")).length === 0 && (
                 <p className="text-xs text-muted-foreground">暂无任务配置项。</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">资源与安全边界（可编辑）</CardTitle>
+              <CardDescription>请求体/表达式上限、存储配额与写操作限流；部署级 ALPHAGEN_* 环境变量可覆盖</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {Object.entries(schema).filter(([k]) => k.startsWith("GUARD_")).map(([k, item]) => (
+                <div key={k} className="space-y-1 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-xs font-semibold">{k}</p>
+                    <Badge variant="outline" className="shrink-0 text-[9px]">{item.type}</Badge>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{item.desc}</p>
+                  <Input
+                    type="number"
+                    className="h-8 font-mono text-xs"
+                    value={draft[k] ?? ""}
+                    min={item.min} max={item.max} step={item.step}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      if (raw.trim() === "") { setDraft({ ...draft, [k]: "" }); return }
+                      const n = Number(raw)
+                      setDraft({ ...draft, [k]: Number.isFinite(n) ? n : raw })
+                    }}
+                  />
+                </div>
+              ))}
+              {Object.keys(schema).filter((k) => k.startsWith("GUARD_")).length === 0 && (
+                <p className="text-xs text-muted-foreground">暂无边界配置项。</p>
               )}
             </CardContent>
           </Card>

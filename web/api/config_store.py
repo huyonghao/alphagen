@@ -95,6 +95,29 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
         "env": "AG_TASK_MAX_HISTORY",
         "desc": "终态任务最多保留条数；部署级环境变量 ALPHAGEN_TASK_MAX_HISTORY 可覆盖。",
     },
+    # ---- 资源与安全边界（原为纯部署级环境变量，现统一由前端维护）----
+    # 注意：这里 env 一律用 AG_* 内部名，读取侧优先读部署级 ALPHAGEN_*，
+    # 避免 apply_to_env() 把前端值写进部署级变量而覆盖容器环境配置。
+    "GUARD_BODY_MAX_BYTES": {
+        "type": "int", "default": 16777216, "min": 1024, "max": 268435456, "step": 1048576,
+        "env": "AG_BODY_MAX_BYTES",
+        "desc": "JSON 请求体上限（字节，默认 16MB，超限 413）；部署级环境变量 ALPHAGEN_MAX_BODY_BYTES 可覆盖。",
+    },
+    "GUARD_EXPR_MAX_CHARS": {
+        "type": "int", "default": 2000, "min": 64, "max": 100000, "step": 100,
+        "env": "AG_EXPR_MAX_CHARS",
+        "desc": "Web 表达式字符安全上限；部署级环境变量 ALPHAGEN_MAX_EXPRESSION_CHARS 可覆盖。",
+    },
+    "GUARD_UPLOAD_MAX_MB": {
+        "type": "int", "default": 1024, "min": 1, "max": 1048576, "step": 1,
+        "env": "AG_UPLOAD_MAX_MB",
+        "desc": "数据目录存储总配额（MB，上传/生成/治理共享）；部署级环境变量 ALPHAGEN_MAX_UPLOAD_STORAGE_MB 可覆盖。",
+    },
+    "GUARD_RATE_LIMIT_PER_MIN": {
+        "type": "int", "default": 0, "min": 0, "max": 100000, "step": 10,
+        "env": "AG_RATE_LIMIT_PER_MIN",
+        "desc": "每来源每分钟写操作上限（0=不限流，默认关闭）；部署级环境变量 ALPHAGEN_RATE_LIMIT_PER_MIN 可覆盖。",
+    },
 }
 
 

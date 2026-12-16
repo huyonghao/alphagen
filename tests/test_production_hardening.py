@@ -310,3 +310,34 @@ def test_execution_config_validated_against_catalog():
                 {"impact_eta": "abc"}, {"allow_partial": "maybe"}):
         r = client.post("/api/execution/simulate", json={**payload, "config": bad})
         assert r.status_code == 400, (bad, r.text)
+
+
+def test_guard_settings_config_source_and_deploy_override(monkeypatch):
+    """边界参数：部署级 env 优先，未设置时回退到前端运行时配置，非法值安全回退。"""
+    from web.api import config_store
+
+    # 部署级环境变量未设置时，读取前端 config 值（前端维护为真相对接）
+    for env in ("ALPHAGEN_MAX_BODY_BYTES", "ALPHAGEN_MAX_EXPRESSION_CHARS",
+                "ALPHAGEN_MAX_UPLOAD_STORAGE_MB", "ALPHAGEN_RATE_LIMIT_PER_MIN"):
+        monkeypatch.delenv(env, raising=False)
+    fake = {
+        "GUARD_BODY_MAX_BYTES": 2048,
+        "GUARD_EXPR_MAX_CHARS": 321,
+        "GUARD_UPLOAD_MAX_MB": 7,
+        "GUARD_RATE_LIMIT_PER_MIN": 5,
+    }
+    monkeypatch.setattr(config_store, "load_config", lambda: fake)
+    assert M._max_body_bytes() == 2048
+    assert M._expression_max_chars() == 321
+    assert M._upload_storage_limit_bytes() == 7 * 1024 * 1024
+    assert M._rate_limit_per_min() == 5
+
+    # 部署级 env 显式设置时优先于前端 config
+    monkeypatch.setenv("ALPHAGEN_RATE_LIMIT_PER_MIN", "9")
+    monkeypatch.setenv("ALPHAGEN_MAX_EXPRESSION_CHARS", "999")
+    assert M._rate_limit_per_min() == 9
+    assert M._expression_max_chars() == 999
+
+    # 非法部署级 env 回退到内置默认值（沿用 _task_setting 口径），不会因脏值让服务不可用
+    monkeypatch.setenv("ALPHAGEN_RATE_LIMIT_PER_MIN", "not-an-int")
+    assert M._rate_limit_per_min() == 0
