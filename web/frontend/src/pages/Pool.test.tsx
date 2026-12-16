@@ -13,10 +13,10 @@ describe("Pool 页面", () => {
     vi.clearAllMocks()
     localStorage.clear()
     ;(api.poolList as any).mockResolvedValue({
-      items: [{ path: "demo_pool.json", name: "demo_pool.json", size: 2, best_ic: 0.08, total_return: 0.12, max_drawdown: -0.05, demo: true }],
+      items: [{ path: "run_20261216/gp_pool.json", name: "gp_pool.json", size: 2, best_ic: 0.08, total_return: 0.12, max_drawdown: -0.05, kind: "pool", method: "gp" }],
     })
     ;(api.poolDetail as any).mockResolvedValue({
-      name: "demo_pool.json", kind: "pool", method: "gp", best_ic: 0.08, eval_cnt: 30,
+      name: "gp_pool.json", kind: "pool", method: "gp", best_ic: 0.08, eval_cnt: 30,
       trade_metrics: { total_return: 0.12, annual_return: 0.09, sharpe: 0.75, max_drawdown: -0.05 },
       rows: [{ index: 0, expr: "Close", weight: 0.5, ic: 0.04 }],
     })

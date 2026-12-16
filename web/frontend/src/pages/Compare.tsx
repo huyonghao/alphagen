@@ -33,8 +33,9 @@ export default function Compare() {
       .finally(() => setLoading(false))
   }, [])
   React.useEffect(() => { load() }, [load])
-  // Naive 恒定信号 IC/RankIC 恒为 0，画进对比柱图会被误读为「表现最差」；其价值在收益/回撤，见特性卡片与说明。
-  const chartData = data.filter((d) => d.tag !== "naive")
+  // Naive 恒定信号 IC/RankIC 恒为 0，画进对比柱图会被误读为「表现最差」；其价值在收益/回撤。
+  // 同时排除未运行（指标为 null）的方法，绝不画虚构柱高。
+  const chartData = data.filter((d) => d.tag !== "naive" && typeof d.rank_ic === "number")
   const lgbm = data.find((d) => d.tag === "alpha158_lgbm")
 
   return (
@@ -45,65 +46,77 @@ export default function Compare() {
         {error && <Button size="sm" variant="outline" onClick={load}>重试</Button>}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      {!data.some((d) => d.has_real_data || d.tag === "naive") ? (
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">IC / RankIC 对比（示意）</CardTitle>
-            <CardDescription>内置示意参考值，非实测；实际以训练产物为准。Naive 恒定信号无 IC，未纳入</CardDescription>
-          </CardHeader>
-          <CardContent className="pl-2">
-            <div className="h-[300px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ left: 8, right: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                  <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
-                  <YAxis tick={{ fontSize: 10 }} domain={[0, 0.2]} />
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                  {lgbm && <ReferenceLine y={lgbm.ic} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线（示意）", position: "right", fill: "#c2410c", fontSize: 9 }} />}
-                  <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                    {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
-                  </Bar>
-                  <Bar dataKey="rank_ic" name="RankIC" radius={[4, 4, 0, 0]} fillOpacity={0.5} isAnimationActive={false}>
-                    {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+          <CardContent className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+            <Info className="h-10 w-10 text-muted-foreground" />
+            <p className="text-sm font-medium">暂无真实训练产物可供对比</p>
+            <p className="mt-1 max-w-md text-xs text-muted-foreground">
+              下方指标全部来自实际运行结果。请先在「因子挖掘」页运行任务，产物落盘后此处自动显示各方法的真实样本外指标。
+            </p>
           </CardContent>
         </Card>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">IC / RankIC 对比（实测）</CardTitle>
+              <CardDescription>取自真实训练产物的样本外指标；未运行的方法不显示。Naive 恒定信号无 IC，未纳入</CardDescription>
+            </CardHeader>
+            <CardContent className="pl-2">
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={chartData} margin={{ left: 8, right: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                    <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
+                    <YAxis tick={{ fontSize: 10 }} />
+                    <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    {lgbm && typeof lgbm.ic === "number" && <ReferenceLine y={lgbm.ic} stroke="#c2410c" strokeDasharray="4 3" label={{ value: "LGBM 基线（实测）", position: "right", fill: "#c2410c", fontSize: 9 }} />}
+                    <Bar dataKey="ic" name="IC" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                      {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
+                    </Bar>
+                    <Bar dataKey="rank_ic" name="RankIC" radius={[4, 4, 0, 0]} fillOpacity={0.5} isAnimationActive={false}>
+                      {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">总收益率 / 最大回撤（示意）</CardTitle>
-            <CardDescription>样本外净值口径，与回测页一致；涨红跌绿。Naive 是需跑赢的收益下限，实际值见「因子池」页</CardDescription>
-          </CardHeader>
-          <CardContent className="pl-2">
-            <div className="h-[300px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={data} margin={{ left: 8, right: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                  <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
-                  <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
-                  <Legend wrapperStyle={{ fontSize: 11 }} />
-                  <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                    {data.map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
-                  </Bar>
-                  <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
-                    {data.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">总收益率 / 最大回撤（实测）</CardTitle>
+              <CardDescription>样本外净值口径，与回测页一致；涨红跌绿。仅显示有真实产物的方法</CardDescription>
+            </CardHeader>
+            <CardContent className="pl-2">
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={data.filter((d) => typeof d.total_return === "number")} margin={{ left: 8, right: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
+                    <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
+                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
+                    <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
+                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
+                      {data.filter((d) => typeof d.total_return === "number").map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
+                    </Bar>
+                    <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
+                      {data.filter((d) => typeof d.total_return === "number").map((d, i) => <Cell key={i} fill="#94a3b8" />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       <Card>
         <CardHeader>
           <CardTitle className="text-base">方法特性矩阵</CardTitle>
-          <CardDescription>速度、数据依赖、适用面与三类对比指标（IC 恒定信号者为「—」，收益/回撤为示意）</CardDescription>
+          <CardDescription>速度、数据依赖、适用面为方法固有特性；IC/收益/回撤为真实产物值，未运行显示「—」</CardDescription>
         </CardHeader>
         <CardContent className="overflow-auto">
           <Table>

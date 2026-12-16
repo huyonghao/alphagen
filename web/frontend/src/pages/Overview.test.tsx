@@ -26,10 +26,10 @@ describe("Overview 页面", () => {
     ;(api.compare as any).mockResolvedValue({ items: [] })
   })
 
-  it("KPI 装饰走势明确标注为示意而非真实历史", async () => {
+  it("无真实产物时 RankIC 对比显示空状态而非示意曲线", async () => {
     render(<MemoryRouter><Overview /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("已保存因子池")).toBeInTheDocument())
-    const hints = screen.getAllByText("走势为示意，非真实历史")
-    expect(hints.length).toBeGreaterThan(0)
+    expect(screen.getByText("暂无真实对比数据")).toBeInTheDocument()
+    expect(screen.queryByText(/走势为示意/)).toBeNull()
   })
 })

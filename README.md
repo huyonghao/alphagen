@@ -107,6 +107,7 @@ fuyao 行情覆盖（`/api/data/fuyao/fetch`，参数全部由 catalog 驱动前
 
 - **参数唯一真相源**：`web/api/catalog.py` 描述全部参数、算子、特征与预设，前端据此动态渲染表单（`components/ParamControls.tsx`），页面不硬编码默认值。
 - **全量暴露（最高优先级）**：后端所有参数、变量与输出都必须在前端可展示、可调、可维护；关键结果附完整 JSON 兜底。由 `tests/test_coverage_contract.py` 守护。
+- **数据真实性（最高优先级）**：所有展示给用户的数据必须为真实计算或真实落盘产物，禁止示意、合成、示例或虚构值。IC / RankIC / 收益 / 回撤 / 净值曲线一律来自真实产物，无产物时显示「—」或空状态；方法对比由真实实验清单聚合；稳健性检验与异步队列只接受用户粘贴的真实收益序列，不再提供示例收益自动填充或内置 demo 池（合成输入用的 `__demo` OHLCV 数据文件是用户主动选择的真实生成文件，仅作功能输入，不是性能结论）。由 `tests/test_pool_baseline_visibility.py` 与前端 Compare/Overview/Research 测试守护。
 - **运行时配置**：`web/api/config_store.py` 统一维护表达式常量、重计算并发、训练任务资源策略（重计算并发、队列保留、训练并发/超时/日志上限/任务保留）与资源/安全边界（请求体/表达式/存储/限流），保存到 `out/runtime_config.json`（原子写、部分更新与既有值合并），`/api/config` 保存前做类型/范围/算子名单校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖，且因内部注入名统一为 `AG_*` 而不会反向覆盖容器配置。
 - **错误呈现与表单校验**：`api.ts` 统一解析 FastAPI 错误体（字符串 detail、校验报告对象、422 字段校验数组），错误信息可读且校验报告结构化透传；设置页保存前校验数字非空/有限值/整数/范围与列表数字格式，阻止 NaN/空值提交。
 - **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。

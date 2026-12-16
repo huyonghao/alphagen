@@ -50,37 +50,8 @@ function KpiCard({ title, value, delta, trend, icon: Icon, color, onClick }: any
           )}
           <span className="text-muted-foreground">{trend}</span>
         </div>
-        {trend && (
-          <div className="mt-3">
-            <div className="h-8" aria-hidden="true"><MiniSpark color={color} seed={title.length} /></div>
-            <p className="mt-1 text-[9px] text-muted-foreground/70">走势为示意，非真实历史</p>
-          </div>
-        )}
       </CardContent>
     </Card>
-  )
-}
-
-function MiniSpark({ color, seed }: { color: string; seed: number }) {
-  const data = React.useMemo(() => {
-    let v = 20 + (seed % 10)
-    return Array.from({ length: 20 }, (_, i) => {
-      v += Math.sin(i * 0.7 + seed) * 2 + (i % 3) - 1
-      return { i, v }
-    })
-  }, [seed])
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={data}>
-        <defs>
-          <linearGradient id={`spark${seed}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity={0.35} />
-            <stop offset="100%" stopColor={color} stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <Area type="monotone" dataKey="v" stroke={color} strokeWidth={1.5} fill={`url(#spark${seed})`} dot={false} />
-      </AreaChart>
-    </ResponsiveContainer>
   )
 }
 
@@ -135,7 +106,7 @@ export default function Overview() {
   const running = tasks.filter((t) => t.status === "running" || t.status === "queued").length
   // 只有挖掘因子池的 best_ic 才是样本外 IC；两类基线口径不同
   // （Alpha158+LGBM 用 oos_ic、Naive 用年化收益），必须排除后再取 max，避免混口径误读。
-  const icPools = pools.filter((p) => (p.kind === "pool" || p.demo) && typeof p.best_ic === "number")
+  const icPools = pools.filter((p) => p.kind === "pool" && typeof p.best_ic === "number")
   const bestPool = icPools.length ? icPools.reduce((a, b) => (b.best_ic > a.best_ic ? b : a)) : null
   const bestIc = bestPool ? bestPool.best_ic : 0
   // 收益/回撤取最佳池的真实落盘值（旧产物无字段则显示「—」，绝不编造）。
@@ -186,7 +157,7 @@ export default function Overview() {
         <Card className="lg:col-span-4">
           <CardHeader>
             <CardTitle className="text-base">策略净值曲线</CardTitle>
-            <CardDescription>示例因子在演示数据上的择时回测（信号→仓位）</CardDescription>
+            <CardDescription>当前回测配置在演示数据上的真实计算结果（信号→仓位）；可在「策略回测」页调整</CardDescription>
           </CardHeader>
           <CardContent className="pl-2">
             <div className="h-[280px]">
@@ -328,28 +299,37 @@ function LineChartIcon(props: any) { return <TrendingUp {...props} /> }
 function CompareMini() {
   const [data, setData] = React.useState<any[]>([])
   React.useEffect(() => { api.compare().then((d) => setData(d.items || [])).catch(() => {}) }, [])
-  // Naive 为恒定信号、IC 恒为 0，画进 IC 对比柱图会误导为「表现最差」，故排除。
-  const chartData = data.filter((d) => d.tag !== "naive")
+  // 仅展示有真实训练产物的方法；Naive 恒定信号 IC 恒为 0，画进柱图会误导，故排除。
+  // 指标缺失（未运行过）的条目不画图，避免出现虚构柱高。
+  const chartData = data.filter((d) => d.tag !== "naive" && typeof d.rank_ic === "number")
   return (
     <Card className="lg:col-span-3">
       <CardHeader>
         <CardTitle className="text-base">方法 RankIC 对比</CardTitle>
-        <CardDescription>内置示意参考值（非实测）；Naive 恒定信号无 IC，未纳入</CardDescription>
+        <CardDescription>真实训练产物的样本外 RankIC；未运行的方法不显示</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="h-[280px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 16 }}>
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eee" />
-              <XAxis type="number" tick={{ fontSize: 11 }} domain={[0, 0.2]} />
-              <YAxis type="category" dataKey="method" tick={{ fontSize: 10 }} width={92} />
-              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [v, "RankIC（示意）"]} />
-              <Bar dataKey="rank_ic" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
-                {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        {chartData.length === 0 ? (
+          <div className="flex h-[280px] flex-col items-center justify-center gap-2 text-center">
+            <Activity className="h-8 w-8 text-muted-foreground" />
+            <p className="text-sm font-medium">暂无真实对比数据</p>
+            <p className="max-w-[220px] text-xs text-muted-foreground">在「因子挖掘」运行任务后，各方法的真实 RankIC 会显示在这里</p>
+          </div>
+        ) : (
+          <div className="h-[280px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} layout="vertical" margin={{ left: 0, right: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#eee" />
+                <XAxis type="number" tick={{ fontSize: 11 }} />
+                <YAxis type="category" dataKey="method" tick={{ fontSize: 10 }} width={92} />
+                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any) => [v, "RankIC（实测）"]} />
+                <Bar dataKey="rank_ic" radius={[0, 4, 4, 0]} barSize={16} isAnimationActive={false}>
+                  {chartData.map((d, i) => <Cell key={i} fill={d.color} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
       </CardContent>
     </Card>
   )

@@ -127,7 +127,7 @@ describe("Research 页面", () => {
     await waitFor(() => expect(api.knowledgeList).toHaveBeenCalled())
   })
 
-  it("填入示例收益并运行稳健性检验展示结果", async () => {
+  it("填入真实收益并运行稳健性检验展示结果", async () => {
     ;(api.robustnessAnalyze as any).mockResolvedValue({
       result: {
         pbo: { pbo: 0.42, n_splits: 8, n_combinations: 70, degradation_slope: -0.5, mean_is_sharpe: 0.2, mean_oos_sharpe: 0.05 },
@@ -136,8 +136,9 @@ describe("Research 页面", () => {
     })
     render(<MemoryRouter><Research /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("多重检验次数")).toBeInTheDocument())
-    fireEvent.click(screen.getByText("填入示例收益"))
+    // 不提供"示例收益"自动填充；由调用方粘贴真实收益 JSON 作为输入
     const textarea = document.querySelector("textarea") as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: "[[0.001,-0.002,0.003,0.001,0.002,-0.001,0.004,0.0005]]" } })
     expect(textarea.value.length).toBeGreaterThan(10)
     fireEvent.click(screen.getByText("运行检验"))
     await waitFor(() => expect(api.robustnessAnalyze).toHaveBeenCalled())
@@ -165,9 +166,21 @@ describe("Research 页面", () => {
   it("队列页展示任务并支持提交异步任务", async () => {
     ;(api.queueSubmit as any).mockResolvedValue({ job: { id: "j2" } })
     render(<MemoryRouter><Research /></MemoryRouter>)
+    // 稳健性任务要求先填入真实收益，不可使用合成示例；无数据时提交应被拦截
     fireEvent.mouseDown(screen.getByText("异步队列"))
     fireEvent.click(screen.getByText("异步队列"))
     await waitFor(() => expect(screen.getByText("job1")).toBeInTheDocument())
+    fireEvent.click(screen.getByText("提交异步稳健性任务"))
+    await waitFor(() => expect(screen.getByText(/请先在「稳健性检验」标签填入真实收益数据/)).toBeInTheDocument())
+    expect(api.queueSubmit).not.toHaveBeenCalled()
+    // 切回稳健性检验标签，填入真实收益 JSON（不使用合成示例）
+    fireEvent.mouseDown(screen.getByText("稳健性检验"))
+    fireEvent.click(screen.getByText("稳健性检验"))
+    const textarea = await waitFor(() => document.querySelector("textarea") as HTMLTextAreaElement)
+    fireEvent.change(textarea, { target: { value: "[[0.001,-0.002,0.003,0.001]]" } })
+    // 再次切到队列标签提交，任务才真正入队
+    fireEvent.mouseDown(screen.getByText("异步队列"))
+    fireEvent.click(screen.getByText("异步队列"))
     fireEvent.click(screen.getByText("提交异步稳健性任务"))
     await waitFor(() => expect(api.queueSubmit).toHaveBeenCalledWith(expect.objectContaining({ job_type: "robustness" })))
   })
@@ -205,7 +218,7 @@ describe("Research 页面", () => {
     ;(api.marketsUpdate as any).mockResolvedValue({ ok: true, items: [] })
     ;(api.marketsReset as any).mockResolvedValue({ ok: true, items: [] })
     render(<MemoryRouter><Research /></MemoryRouter>)
-    await waitFor(() => expect(screen.getByText("填入示例收益")).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("PBO / Deflated Sharpe Ratio")).toBeInTheDocument())
     fireEvent.mouseDown(screen.getByText("市场与撮合"))
     fireEvent.click(screen.getByText("市场与撮合"))
     await waitFor(() => expect(screen.getByText("最小交易单位")).toBeInTheDocument())

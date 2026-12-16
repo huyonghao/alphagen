@@ -232,7 +232,7 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
       { tag: 'alpha158_lgbm', category: 'baseline', is_baseline: true, ic: 0.12, rank_ic: 0.0922, total_return: 0.1842, max_drawdown: -0.0831, color: '#c2410c', method: 'LGBM' },
       { tag: 'naive', category: 'baseline', is_baseline: true, ic: 0, rank_ic: 0, total_return: 0.115, max_drawdown: -0.16, color: '#64748b', method: 'Naive' },
     ]
-    const fetchSpy = vi.fn().mockResolvedValue(resp({ note: '示意', items }))
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ note: '', items }))
     vi.stubGlobal('fetch', fetchSpy)
     const d = await api.compare()
     expect(d.items).toHaveLength(3)

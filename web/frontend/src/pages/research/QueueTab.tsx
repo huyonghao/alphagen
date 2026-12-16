@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
 import { initParams, ParamsGrid } from "@/components/ParamControls"
-import { sampleReturns, type TabBaseProps } from "./shared"
+import { type TabBaseProps } from "./shared"
 
 type Props = TabBaseProps & {
   returnsText: string
@@ -57,8 +57,11 @@ export function QueueTab({ catalog, run, returnsText, robustCfg }: Props) {
             const jobType = queueCfg.job_type || "robustness"
             let payload: any = {}
             if (jobType === "robustness") {
+              if (!returnsText.trim()) {
+                throw new Error("请先在「稳健性检验」标签填入真实收益数据（一维序列或 [T,N] 矩阵）")
+              }
               payload = {
-                returns: returnsText.trim() ? JSON.parse(returnsText) : sampleReturns(),
+                returns: JSON.parse(returnsText),
                 n_trials: Number(robustCfg.n_trials ?? 1),
                 n_splits: Number(robustCfg.n_splits ?? 8),
                 annualization: Number(robustCfg.annualization ?? 252),

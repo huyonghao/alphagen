@@ -116,15 +116,24 @@ def test_pool_detail_exposes_trade_metrics(out_dir):
     assert nb["trade_metrics"]["max_drawdown"] == pytest.approx(-0.15)
 
 
-def test_compare_items_have_return_and_drawdown():
-    """方法对比三项指标齐全：IC / 总收益率 / 最大回撤（示意值）。"""
+def test_compare_items_use_real_metrics_only():
+    """方法对比只用真实产物指标：无产物为 None，Naive 的 IC 按定义为 0，绝不出现示意值。"""
     items = client.get("/api/methods/compare").json()["items"]
     assert len(items) == 5
+    tags = {it["tag"] for it in items}
+    assert tags == {"single_asset", "gp", "llm", "alpha158_lgbm", "naive"}
     for it in items:
-        assert isinstance(it.get("ic"), (int, float))
-        assert isinstance(it.get("total_return"), (int, float))
-        assert isinstance(it.get("max_drawdown"), (int, float))
-        assert it["max_drawdown"] <= 0
+        assert isinstance(it.get("has_real_data"), bool)
+        if it.get("ic") is not None:
+            assert isinstance(it["ic"], (int, float))
+        if it.get("total_return") is not None:
+            assert isinstance(it["total_return"], (int, float))
+        if it.get("max_drawdown") is not None:
+            assert isinstance(it["max_drawdown"], (int, float))
+            assert it["max_drawdown"] <= 0
+    # Naive 恒定信号：IC/RankIC 按定义为 0（真实性质，不是示意值）
+    naive = next(it for it in items if it["tag"] == "naive")
+    assert naive["ic"] == 0.0 and naive["rank_ic"] == 0.0
 
 
 def test_pool_detail_naive_not_empty(out_dir):
@@ -147,3 +156,64 @@ def test_pool_list_dedup(out_dir):
     items = client.get("/api/pool/list").json()["items"]
     paths = [i["path"] for i in items]
     assert len(paths) == len(set(paths))
+
+
+def test_compare_aggregates_real_experiment_results(tmp_path, monkeypatch):
+    """有真实实验清单时，方法对比从 result 聚合真实指标，而非任何示意值。"""
+    monkeypatch.setattr(main_mod, "OUT_DIR", tmp_path)
+    exp_dir = tmp_path / "experiments" / "gp_run1"
+    exp_dir.mkdir(parents=True)
+    (exp_dir / "experiment.json").write_text(json.dumps({
+        "schema_version": 1, "status": "finished",
+        "started_at": "2026-01-01T00:00:00+00:00", "finished_at": "2026-01-01T00:10:00+00:00",
+        "parameters": {"method": "gp", "mode": "single"},
+        "result": {
+            "best_ic_ret": 0.0777, "rank_ic": 0.0666,
+            "trade_metrics": {"total_return": 0.1234, "max_drawdown": -0.0456},
+        },
+    }))
+    items = {it["tag"]: it for it in client.get("/api/methods/compare").json()["items"]}
+    gp = items["gp"]
+    assert gp["has_real_data"] is True
+    assert gp["ic"] == pytest.approx(0.0777)
+    assert gp["rank_ic"] == pytest.approx(0.0666)
+    assert gp["total_return"] == pytest.approx(0.1234)
+    assert gp["max_drawdown"] == pytest.approx(-0.0456)
+    # 未运行的方法保持 None，不编造
+    assert items["llm"]["has_real_data"] is False
+    assert items["llm"]["ic"] is None
+    assert items["llm"]["total_return"] is None
+
+
+def test_compare_resolves_rl_algorithm_key_and_naive_run_dir(tmp_path, monkeypatch):
+    """真实落盘口径：RL 用 parameters.algorithm，Naive 无 method 参数只有目录名。"""
+    monkeypatch.setattr(main_mod, "OUT_DIR", tmp_path)
+    # RL：train.py 落盘 parameters.algorithm = single_asset_rl
+    rl_dir = tmp_path / "experiments" / "single_asset_rl_run1"
+    rl_dir.mkdir(parents=True)
+    (rl_dir / "experiment.json").write_text(json.dumps({
+        "schema_version": 1, "status": "finished",
+        "started_at": "2026-01-02T00:00:00+00:00", "finished_at": "2026-01-02T00:10:00+00:00",
+        "parameters": {"algorithm": "single_asset_rl", "mode": "single"},
+        "result": {"oos_ic": 0.0911, "trade_metrics": {"total_return": 0.2222, "max_drawdown": -0.0333}},
+    }))
+    # Naive：naive_baseline.py 的 params 无 method 键，方法体现在实验目录名
+    naive_dir = tmp_path / "experiments" / "naive_single_run1"
+    naive_dir.mkdir(parents=True)
+    (naive_dir / "experiment.json").write_text(json.dumps({
+        "schema_version": 1, "status": "finished",
+        "started_at": "2026-01-03T00:00:00+00:00", "finished_at": "2026-01-03T00:10:00+00:00",
+        "parameters": {"mode": "single", "holding_period": 5},
+        "result": {"annual_return": 0.0888, "trade_metrics": {"total_return": 0.1999, "max_drawdown": -0.0777}},
+    }))
+    items = {it["tag"]: it for it in client.get("/api/methods/compare").json()["items"]}
+    # RL 通过 algorithm 键命中，且 oos_ic / trade_metrics 真实值被聚合
+    assert items["single_asset"]["has_real_data"] is True
+    assert items["single_asset"]["ic"] == pytest.approx(0.0911)
+    assert items["single_asset"]["total_return"] == pytest.approx(0.2222)
+    assert items["single_asset"]["max_drawdown"] == pytest.approx(-0.0333)
+    # Naive 通过目录名命中；IC 按定义为 0，收益/回撤取真实产物
+    assert items["naive"]["has_real_data"] is True
+    assert items["naive"]["ic"] == 0.0
+    assert items["naive"]["total_return"] == pytest.approx(0.1999)
+    assert items["naive"]["max_drawdown"] == pytest.approx(-0.0777)

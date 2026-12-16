@@ -4,7 +4,6 @@ import { Layers3, Trophy, Activity, RefreshCw, ChevronRight, TrendingUp, Trendin
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
@@ -140,7 +139,6 @@ export default function Pool() {
                       </p>
                     )}
                   </div>
-                  {p.demo && <Badge variant="outline" className="text-[9px]">示例</Badge>}
                   <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
                 </button>
               ))}

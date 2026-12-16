@@ -1367,15 +1367,7 @@ def pool_list():
                 })
             except Exception:
                 pass
-    # 若无真实产物，提供一个内置示例池，保证前端有内容展示
-    if not items:
-        demo = _ensure_demo_pool()
-        items.append({
-            "path": _pool_logical_id(demo), "name": demo.name, "size": 5,
-            "best_ic": 0.1432, "modified": datetime.now().isoformat(), "demo": True,
-            "kind": "pool", "method": "demo", "metric_label": "IC",
-            "total_return": 0.1842, "max_drawdown": -0.0831,  # 示例值，随 demo 池配套
-        })
+    # 无真实产物时返回空列表，由前端展示「去挖掘」空状态；绝不生成示例池或编造指标。
     return {"items": sorted(items, key=lambda x: x["modified"], reverse=True)}
 
 
@@ -1456,30 +1448,6 @@ def pool_detail(path: str):
         },
         "rows": rows,
     }
-
-
-def _ensure_demo_pool() -> Path:
-    path = DEMO_DIR / "demo_pool.json"
-    if path.exists():
-        return path
-    demo = {
-        "exprs": [
-            "Ref($close,20) / $close - 1",
-            "Div($volume, Mean($volume,20))",
-            "Std($close,20)",
-            "Corr($close,$volume,20)",
-            "Div($close, Mean($close,10)) - 1",
-        ],
-        "weights": [0.6123, -0.2841, 0.1934, 0.1477, -0.0821],
-        "ics_ret": [0.1421, 0.0987, 0.0765, 0.0654, 0.0512],
-        "best_ic_ret": 0.1432,
-        "eval_cnt": 84213,
-        "trade_metrics": {"total_return": 0.1842, "max_drawdown": -0.0831,
-                          "annual_return": 0.1842, "sharpe": 1.12, "win_rate": 0.53},
-        "method": "demo",
-    }
-    path.write_text(json.dumps(demo, ensure_ascii=False, indent=2))
-    return path
 
 
 # ===========================================================================
@@ -1660,22 +1628,129 @@ def _run_backtest_impl(req: BacktestRequest):
 
 
 # ===========================================================================
-# 7. 方法对比（内置参考指标 + 本地结果合并）
+# 7. 方法对比（仅方法特性 + 真实落盘产物指标，无任何示意值）
 # ===========================================================================
+# 方法的定性事实（类别/速度/口径依赖），不含任何编造的性能数值。
+_METHOD_SPECS = [
+    {"method": "RL (PPO) 强化学习", "tag": "single_asset", "category": "mining",
+     "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True,
+     "is_baseline": False, "color": "#2563eb"},
+    {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "category": "mining",
+     "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True,
+     "is_baseline": False, "color": "#ea580c"},
+    {"method": "纯 LLM 迭代", "tag": "llm", "category": "mining",
+     "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True,
+     "is_baseline": False, "color": "#0891b2"},
+    {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "category": "baseline",
+     "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True,
+     "is_baseline": True, "color": "#c2410c"},
+    {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline",
+     "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True,
+     "is_baseline": True, "color": "#64748b"},
+]
+
+# 实验清单方法标识 → 对比页 tag 的映射。各 CLI 落盘口径不同：RL 写 parameters.algorithm，
+# GP/LLM 写 parameters.method，Alpha158+LGBM/Naive 仅体现在实验目录名（无 method 参数）。
+_METHOD_TAG_ALIASES = {
+    "single_asset_rl": "single_asset", "rl": "single_asset", "single_asset": "single_asset",
+    "gp": "gp", "llm": "llm",
+    "alpha158_lgbm": "alpha158_lgbm", "lgbm": "alpha158_lgbm", "alpha158": "alpha158_lgbm",
+    "naive": "naive",
+}
+
+
+def _experiment_method_tag(exp: Dict[str, Any]) -> Optional[str]:
+    """从一条真实实验清单解析所属方法 tag；字段缺失返回 None（绝不猜测）。"""
+    params = exp.get("parameters") or {}
+    # 优先级：显式 method > algorithm > 实验目录名中的方法前缀
+    for key in ("method", "algorithm"):
+        val = str(params.get(key) or "").strip().lower()
+        if val in _METHOD_TAG_ALIASES:
+            return _METHOD_TAG_ALIASES[val]
+    run_dir = str(exp.get("run_dir") or exp.get("path") or "").lower()
+    for prefix, tag in (("alpha158_lgbm", "alpha158_lgbm"), ("naive", "naive"),
+                        ("single_asset_rl", "single_asset")):
+        if prefix in run_dir:
+            return tag
+    return None
+
+
+def _real_metrics_by_method() -> Dict[str, Dict[str, Any]]:
+    """从真实落盘的实验清单与因子池产物聚合各方法的最新指标；无产物则为空。
+
+    Naive 恒定信号 IC 恒为 0（这是其定义，不是示意值）；其余方法的 IC/收益/回撤
+    一律取实验清单 result 或产物 trade_metrics 的真实落盘值，缺失即为 None。
+    """
+    latest: Dict[str, Dict[str, Any]] = {}
+    try:
+        experiments = _experiment_items(limit=500)["items"]
+    except Exception:  # noqa: BLE001
+        experiments = []
+    for exp in experiments:
+        tag = _experiment_method_tag(exp)
+        if not tag:
+            continue
+        result = exp.get("result") or {}
+        tm = result.get("trade_metrics") or {}
+        finished = str(exp.get("finished_at") or exp.get("started_at") or "")
+        prev = latest.get(tag)
+        if prev and prev.get("_finished", "") > finished:
+            continue
+        latest[tag] = {
+            "_finished": finished,
+            "ic": _first_number(result.get("oos_ic"), result.get("best_ic_ret"),
+                                result.get("ic"), result.get("rank_ic")),
+            "rank_ic": _first_number(result.get("oos_rank_ic"), result.get("rank_ic")),
+            "total_return": _first_number(tm.get("total_return"), result.get("total_return")),
+            "max_drawdown": _first_number(tm.get("max_drawdown"), result.get("max_drawdown")),
+        }
+    return latest
+
+
+def _first_number(*values: Any) -> Optional[float]:
+    """取第一个有限数值；全缺失返回 None（前端显示「—」，绝不编造）。"""
+    for v in values:
+        if isinstance(v, bool) or v is None:
+            continue
+        try:
+            num = float(v)
+        except (TypeError, ValueError):
+            continue
+        if num == num and abs(num) != float("inf"):
+            return num
+    return None
+
+
 @app.get("/api/methods/compare")
 def methods_compare():
-    # 所有方法现均支持单标的（共享同一套数据/时序IC/因子池），无需 Qlib。
-    # 参考 IC 区间仅用于方法特性对比（示意），实际结果以后端训练产物为准。
-    return {
-        "note": "★ 方法分两类：挖掘方法（RL / GP / LLM，自动产出新因子表达式）与基线方法（Alpha158+LightGBM / Naive 买入持有，用于对照，不挖新因子）。基线不是代码意义上的基类，而是实验里的 benchmark：Alpha158+LGBM 是需超越的强基线，Naive 是『买入后一直不动』的收益下限。全部方法支持单标的与横截面 long 面板双口径，挖掘方法与 Alpha158+LGBM 共用同一目标(close[t+h]/close[t]-1)与同一 IC 函数，样本外 IC 可直接横向比较；Naive 恒定信号 IC 恒为 0，仅用收益/夏普/回撤对照。GP 用官方 gplearn。用 --mode single|cross 切换口径。IC/RankIC/总收益率/最大回撤均为内置示意值，仅用于特性对比；各方法训练产物（pool.json / alpha158_lgbm_*.json / naive_*.json）已落盘样本外真实收益/回撤，可在「因子池」页查看真实值。",
-        "items": [
-            {"method": "RL (PPO) 强化学习", "tag": "single_asset", "category": "mining", "ic": 0.1345, "rank_ic": 0.1644, "total_return": 0.2310, "max_drawdown": -0.0921, "speed": "中", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#2563eb"},
-            {"method": "GP 遗传规划 (官方 gplearn)", "tag": "gp", "category": "mining", "ic": 0.0312, "rank_ic": 0.0388, "total_return": 0.0876, "max_drawdown": -0.1340, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#ea580c"},
-            {"method": "纯 LLM 迭代", "tag": "llm", "category": "mining", "ic": 0.0612, "rank_ic": 0.0703, "total_return": 0.1425, "max_drawdown": -0.1180, "speed": "慢", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": False, "color": "#0891b2"},
-            {"method": "Alpha158 + LightGBM ★基线", "tag": "alpha158_lgbm", "category": "baseline", "ic": 0.1200, "rank_ic": 0.0922, "total_return": 0.1842, "max_drawdown": -0.0831, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#c2410c"},
-            {"method": "Naive 买入持有 ★基线", "tag": "naive", "category": "baseline", "ic": 0.0, "rank_ic": 0.0, "total_return": 0.1150, "max_drawdown": -0.1600, "speed": "快", "needs_qlib": False, "single_asset": True, "cross_section": True, "is_baseline": True, "color": "#64748b"},
-        ],
-    }
+    real = _real_metrics_by_method()
+    items: List[Dict[str, Any]] = []
+    for spec in _METHOD_SPECS:
+        item = dict(spec)
+        metrics = real.get(item["tag"], {})
+        # Naive 恒定信号：IC 与 RankIC 按定义为 0（真实性质，非示意）；收益/回撤仍需真实产物。
+        if item["tag"] == "naive":
+            ic, rank_ic = 0.0, 0.0
+        else:
+            ic = metrics.get("ic")
+            rank_ic = metrics.get("rank_ic")
+        item.update({
+            "ic": _fmt_num(ic) if ic is not None else None,
+            "rank_ic": _fmt_num(rank_ic) if rank_ic is not None else None,
+            "total_return": _fmt_num(metrics.get("total_return")) if metrics.get("total_return") is not None else None,
+            "max_drawdown": _fmt_num(metrics.get("max_drawdown")) if metrics.get("max_drawdown") is not None else None,
+            "has_real_data": item["tag"] == "naive" or item["tag"] in real,
+        })
+        items.append(item)
+    any_real = any(i["has_real_data"] for i in items)
+    note = ("★ 方法分两类：挖掘方法（RL / GP / LLM，自动产出新因子表达式）与基线方法"
+            "（Alpha158+LightGBM / Naive 买入持有，用于对照，不挖新因子）。"
+            "全部方法支持单标的与横截面双口径。下方指标取自真实训练产物，"
+            "未运行过的方法显示「—」；请先到「因子挖掘」运行任务生成真实数据。"
+            if any_real else
+            "★ 尚无真实训练产物。指标来自实际运行结果，当前均为「—」；"
+            "请先在「因子挖掘」页运行任务，产物落盘后此处自动显示各方法的真实样本外指标。")
+    return {"note": note, "items": items}
 
 
 # ===========================================================================

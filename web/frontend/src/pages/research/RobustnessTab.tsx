@@ -6,7 +6,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Badge } from "@/components/ui/badge"
 import { api } from "@/lib/api"
 import { ParamsGrid, JsonBlock } from "@/components/ParamControls"
-import { sampleReturns, type TabBaseProps } from "./shared"
+import { type TabBaseProps } from "./shared"
 
 type Props = TabBaseProps & {
   returnsText: string
@@ -43,8 +43,10 @@ export function RobustnessTab({ catalog, run, returnsText, setReturnsText, robus
             onChange={(e) => setReturnsText(e.target.value)}
           />
           <ParamsGrid params={catalog?.robustness_params} values={robustCfg} onChange={setRobustCfg} />
+          <p className="text-[10px] leading-relaxed text-muted-foreground">
+            数据须来自真实产物：可从「策略回测」完整输出复制 equity 差分，或粘贴因子池样本外收益序列；本工具不使用任何合成示例数据。
+          </p>
           <div className="flex flex-wrap items-end gap-3">
-            <Button size="sm" onClick={() => setReturnsText(JSON.stringify(sampleReturns()))}>填入示例收益</Button>
             <Button size="sm" disabled={!returnsText.trim()} onClick={() => run(async () => {
               const d = await api.robustnessAnalyze(robustPayload())
               setRobust(d.result)
