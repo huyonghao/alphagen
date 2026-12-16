@@ -59,4 +59,16 @@ describe("Settings 页面", () => {
     fireEvent.click(screen.getByText("确认恢复默认"))
     await waitFor(() => expect(api.resetConfig).toHaveBeenCalled())
   })
+
+  it("可撤销未保存的修改并恢复输入值", async () => {
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("MAX_EXPR_LENGTH")).toBeInTheDocument())
+    const row = screen.getByText("MAX_EXPR_LENGTH").closest("div")!.parentElement!
+    const input = row.querySelector("input") as HTMLInputElement
+    fireEvent.change(input, { target: { value: "20" } })
+    expect(screen.getByText(/有未保存的修改/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText("撤销修改"))
+    expect(screen.queryByText(/有未保存的修改/)).toBeNull()
+    expect((screen.getByText("MAX_EXPR_LENGTH").closest("div")!.parentElement!.querySelector("input") as HTMLInputElement).value).toBe("15")
+  })
 })

@@ -48,6 +48,23 @@ export default function Settings() {
 
   const dirty = baseline !== "" && baseline !== snapshot(draft, listText)
 
+  const discard = () => {
+    try {
+      const [savedDraft, savedTexts] = JSON.parse(baseline)
+      setDraft(savedDraft || {})
+      setListText(savedTexts || {})
+      toast.info("已撤销未保存的修改")
+    } catch { /* ignore */ }
+  }
+
+  // 有未保存修改时，刷新/关闭页面前提示
+  React.useEffect(() => {
+    if (!dirty) return
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = "" }
+    window.addEventListener("beforeunload", handler)
+    return () => window.removeEventListener("beforeunload", handler)
+  }, [dirty])
+
   const save = React.useCallback(async () => {
     if (saving) return
     setSaving(true)
@@ -121,7 +138,7 @@ export default function Settings() {
         {dirty && (
           <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             <span>有未保存的修改（Ctrl/⌘+S 可快速保存）</span>
-            <span className="font-mono text-[10px]">未保存</span>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={discard}>撤销修改</Button>
           </div>
         )}
         <div className="grid gap-4 md:grid-cols-2">

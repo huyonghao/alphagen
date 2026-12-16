@@ -40,6 +40,8 @@ web\start.bat              # Windows
 
 产物默认写入 `./out/single_asset/`。看板共 9 页：总览、数据、表达式实验室、因子挖掘、因子池、回测、方法对比、设置、研究与稳健性（`/research`）。
 
+前端交互：`⌘K / Ctrl+K` 命令面板可搜索页面/算子/字段/示例并直接带入表达式页；右上角铃铛查看训练任务动态；表单草稿（挖掘参数、表达式、回测配置、知识库标签页）自动保存；危险操作二次确认，操作结果以 Toast 反馈；`⌘/Ctrl+Enter` 快速运行评估与回测、`⌘/Ctrl+S` 保存全局配置；JSON 输出支持一键复制；页面级错误边界与加载/重试状态避免白屏。
+
 ## 数据格式
 
 | 口径 | 格式 | 必需列 |
@@ -127,7 +129,7 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 
 ```bash
 PYTHONPATH=. python -m pytest tests/ -q      # 后端 400 项
-cd web/frontend && pnpm test                 # 前端 67 项（vitest）
+cd web/frontend && pnpm test                 # 前端 88 项（vitest）
 cd web/frontend && pnpm run build            # 类型检查 + 构建
 ```
 

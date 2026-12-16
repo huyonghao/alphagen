@@ -891,3 +891,13 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **前端组件复用**：新增 `components/ParamControls.tsx`，集中实现 catalog 驱动的 `ParamControl` / `ParamsGrid` / `initParams` 与 `JsonBlock`；Mining、Research 及回测/对比/数据/表达式/因子池/设置页移除重复实现，统一 JSON 输出展示。
 - **契约测试同步**：参数渲染契约改指向共享控件文件，并断言 Mining/Research 均复用该组件。
 - **README**：重写为按「快速开始 / 数据 / 方法 / 研究能力 / API / 设计约定 / 目录 / 依赖 / 测试 / 维护」组织的精简版本，补充新的后端目录结构说明。
+
+
+### 18.9 前端人机交互持续优化（五轮迭代）
+
+- **全局反馈与命令面板**：新增 `components/Toast.tsx`（success/error/info，含 aria-live 与手动关闭）与 `components/CommandPalette.tsx`（⌘/Ctrl+K 搜索页面、算子、字段与示例表达式，选中后跳转或带入表达式页）；顶栏搜索框、铃铛任务提醒（运行/失败计数+任务列表）、快捷键帮助弹窗全部可用；侧边栏折叠状态持久化；移动端抽屉支持 Esc/关闭按钮。
+- **状态可见与危险操作保护**：新增 `components/ConfirmDialog.tsx`，删除知识库条目、重置市场规则、恢复默认配置、停止训练均需二次确认；数据页支持拖拽上传与校验/上传/生成 Toast 反馈；总览页增加加载骨架、失败重试与运行任务自动轮询；因子池切换时清空旧详情并修复指标展示旧值问题；设置页增加未保存修改提示、撤销修改、Ctrl/⌘+S 保存与离开页面前提醒；挖掘页在任务进入终态时弹出完成/失败提示并自动刷新列表。
+- **连续性与效率**：新增 `lib/usePersistentState.ts`，挖掘方法/参数、表达式、回测配置、因子池选中项、研究页标签自动保存；表达式页通过路由 state 接收命令面板/预设带入，支持光标处插入与算子/字段搜索；新增「用此表达式回测」「收藏到知识库」「在表达式实验室中打开」跨页链路；挖掘参数支持重置默认；因子池支持筛选、复制表达式与行内回测。
+- **无障碍与性能**：参数控件标签与输入框通过 `htmlFor/id` 关联；图标按钮补齐 aria-label；对比/因子池表格横向滚动适配；`JsonBlock` 增加一键复制；路由改为 React.lazy 按页拆包（主包由 >1 MB 降至约 389 kB）。
+- **容错**：新增 `components/ErrorBoundary.tsx` 捕获页面渲染异常并提供刷新/返回入口；所有操作失败统一 Toast 提示。
+- **测试**：前端新增 21 项测试（Toast、CommandPalette、ConfirmDialog、ErrorBoundary、JsonBlock、usePersistentState、AppShell、Data 拖拽上传、Settings 脏检查、Research 收藏预填、Expression 光标插入等），前端 88 项全部通过。
