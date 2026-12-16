@@ -22,3 +22,10 @@ export const pnlColorClass = (value: number | null | undefined): string =>
 export const pnlColorHex = (value: number | null | undefined): string =>
   (value ?? 0) >= 0 ? "#dc2626" : "#059669"
 
+/**
+ * 时序图的横轴标签：数据用 0 基索引（i/day），展示时转为人类可读的「第 N 个交易日」。
+ * 供净值曲线、滚动 IC 曲线等复用，避免 Tooltip 出现裸索引 `i=50`。
+ */
+export const tradingDayLabel = (value: any): string =>
+  `第 ${Number(value) + 1} 个交易日`
+

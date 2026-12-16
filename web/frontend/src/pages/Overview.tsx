@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { api } from "@/lib/api"
-import { cn, pnlColorClass, isPageVisible } from "@/lib/utils"
+import { cn, pnlColorClass, isPageVisible, tradingDayLabel } from "@/lib/utils"
 import { RefreshCw } from "lucide-react"
 
 const STATUS_MAP: Record<string, { label: string; variant: any }> = {
@@ -175,9 +175,9 @@ export default function Overview() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                  <XAxis dataKey="day" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} />
+                  <XAxis dataKey="day" tick={{ fontSize: 11 }} tickLine={false} axisLine={false} tickFormatter={(v) => `${v + 1}`} />
                   <YAxis domain={["auto", "auto"]} tick={{ fontSize: 11 }} tickLine={false} axisLine={false} width={44} />
-                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} labelFormatter={tradingDayLabel} />
                   <Area type="monotone" dataKey="strategy" name="策略净值" stroke="#2563eb" strokeWidth={2} fill="url(#eqGrad)" dot={false} />
                 </AreaChart>
               </ResponsiveContainer>

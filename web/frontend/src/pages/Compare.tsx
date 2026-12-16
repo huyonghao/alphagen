@@ -10,6 +10,19 @@ import { toast } from "@/components/Toast"
 import { JsonBlock } from "@/components/ParamControls"
 import { pnlColorClass, pnlColorHex } from "@/lib/utils"
 
+/**
+ * 图表纳入口径（纯函数，供组件与测试共用）：
+ * IC 图纳入「非 Naive 且 IC/RankIC 任一有真实值」的方法；Naive 恒定信号 IC=0 画柱会被误读为最差，故排除。
+ * 收益图纳入「总收益/最大回撤任一有真实值」的方法，避免只有单一指标的方法被隐藏。
+ */
+export function icChartMethods(items: any[]): any[] {
+  return items.filter((d) => d.tag !== "naive" && (typeof d.ic === "number" || typeof d.rank_ic === "number"))
+}
+
+export function returnChartMethods(items: any[]): any[] {
+  return items.filter((d) => typeof d.total_return === "number" || typeof d.max_drawdown === "number")
+}
+
 const METHOD_META: Record<string, { full: string; desc: string; pros: string; cons: string }> = {
   single_asset: { full: "强化学习 RL (PPO)", desc: "MaskablePPO 逐 token 构建表达式，按因子池组合表现给奖励，支持换脑子(LSTM/Transformer)", pros: "目标端到端、发现互补因子", cons: "需大量训练步数" },
   gp: { full: "遗传规划 GP (官方 gplearn)", desc: "官方 SymbolicRegressor 做符号回归：预计算时序特征→进化(pearson=IC)→表达式树翻译入池", pros: "官方实现、无需自研循环", cons: "窗口预计算固定、表达式可能冗长" },
@@ -33,9 +46,8 @@ export default function Compare() {
       .finally(() => setLoading(false))
   }, [])
   React.useEffect(() => { load() }, [load])
-  // Naive 恒定信号 IC/RankIC 恒为 0，画进对比柱图会被误读为「表现最差」；其价值在收益/回撤。
-  // 同时排除未运行（指标为 null）的方法，绝不画虚构柱高。
-  const chartData = data.filter((d) => d.tag !== "naive" && typeof d.rank_ic === "number")
+  const chartData = icChartMethods(data)
+  const returnData = returnChartMethods(data)
   const lgbm = data.find((d) => d.tag === "alpha158_lgbm")
 
   return (
@@ -93,17 +105,17 @@ export default function Compare() {
             <CardContent className="pl-2">
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.filter((d) => typeof d.total_return === "number")} margin={{ left: 8, right: 8 }}>
+                  <BarChart data={returnData} margin={{ left: 8, right: 8 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
                     <XAxis dataKey="method" tick={{ fontSize: 9 }} interval={0} />
                     <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} />
                     <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={(v: any, n: any) => [`${(v * 100).toFixed(1)}%`, n]} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Bar dataKey="total_return" name="总收益率" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                      {data.filter((d) => typeof d.total_return === "number").map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
+                      {returnData.map((d, i) => <Cell key={i} fill={pnlColorHex(d.total_return)} />)}
                     </Bar>
                     <Bar dataKey="max_drawdown" name="最大回撤" radius={[0, 0, 4, 4]} isAnimationActive={false}>
-                      {data.filter((d) => typeof d.total_return === "number").map((d, i) => <Cell key={i} fill="#94a3b8" />)}
+                      {returnData.map((d, i) => <Cell key={i} fill="#94a3b8" />)}
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>

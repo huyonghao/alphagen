@@ -13,7 +13,7 @@ import { api, type Catalog } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
 import { usePersistentState } from "@/lib/usePersistentState"
-import { pnlColorHex } from "@/lib/utils"
+import { pnlColorHex, tradingDayLabel } from "@/lib/utils"
 
 export default function Backtest() {
   const location = useLocation()
@@ -155,7 +155,7 @@ export default function Backtest() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">净值曲线</CardTitle>
-                <CardDescription>策略 vs 买入持有基准 · {result.n_days} 个交易日</CardDescription>
+                <CardDescription>策略 vs 买入持有基准 · {result.n_days} 个交易日 · 起点归一化为 1，纵轴为净值倍数</CardDescription>
               </CardHeader>
               <CardContent className="pl-2">
                 <div className="h-[340px]">
@@ -168,9 +168,9 @@ export default function Backtest() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                      <XAxis dataKey="i" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+                      <XAxis dataKey="i" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={(v) => `${v + 1}`} />
                       <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={48} domain={["auto", "auto"]} />
-                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} labelFormatter={tradingDayLabel} />
                       <Legend wrapperStyle={{ fontSize: 11 }} />
                       <Area type="monotone" dataKey="strategy" name="策略净值" stroke="#2563eb" strokeWidth={2} fill="url(#btGrad)" dot={false} />
                       <Line type="monotone" dataKey="benchmark" name="基准净值" stroke="#9ca3af" strokeWidth={1.5} dot={false} />

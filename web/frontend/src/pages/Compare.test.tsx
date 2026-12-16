@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
-import Compare from "./Compare"
+import Compare, { icChartMethods, returnChartMethods } from "./Compare"
 import { api } from "@/lib/api"
 
 vi.mock("@/lib/api", () => ({
@@ -25,6 +25,27 @@ describe("Compare 页面", () => {
     expect(screen.getByText("RankIC")).toBeInTheDocument()
     expect(screen.getByText("0.16")).toBeInTheDocument()
     expect(screen.getByText("完整对比输出")).toBeInTheDocument()
+  })
+
+  it("IC 图纳入只有 IC 或只有 RankIC 的方法，排除 Naive 与全空", () => {
+    const items = [
+      { tag: "single_asset", ic: 0.13, rank_ic: null },
+      { tag: "gp", ic: null, rank_ic: 0.05 },
+      { tag: "llm", ic: null, rank_ic: null },
+      { tag: "naive", ic: 0, rank_ic: 0 },
+    ]
+    const tags = icChartMethods(items).map((d) => d.tag)
+    expect(tags).toEqual(["single_asset", "gp"])
+  })
+
+  it("收益图纳入只有总收益或只有回撤的方法", () => {
+    const items = [
+      { tag: "single_asset", total_return: 0.23, max_drawdown: null },
+      { tag: "gp", total_return: null, max_drawdown: -0.09 },
+      { tag: "llm", total_return: null, max_drawdown: null },
+    ]
+    const tags = returnChartMethods(items).map((d) => d.tag)
+    expect(tags).toEqual(["single_asset", "gp"])
   })
 
   it("无任何真实产物时展示空状态，不填充示意数据", async () => {

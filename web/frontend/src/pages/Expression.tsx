@@ -15,7 +15,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
-import { cn } from "@/lib/utils"
+import { cn, tradingDayLabel } from "@/lib/utils"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { toast } from "@/components/Toast"
@@ -356,9 +356,9 @@ export default function Expression() {
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eee" />
-                      <XAxis dataKey="i" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+                      <XAxis dataKey="i" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} tickFormatter={(v) => `${v + 1}`} />
                       <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={48} />
-                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                      <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} labelFormatter={tradingDayLabel} />
                       <Area type="monotone" dataKey="ic" name="IC" stroke="#7c3aed" strokeWidth={1.5} fill="url(#icGrad)" dot={false} />
                     </AreaChart>
                   </ResponsiveContainer>
