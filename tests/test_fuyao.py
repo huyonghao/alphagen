@@ -4,7 +4,7 @@
 守护点：
   1. 响应信封解析：code!=0 业务错误、非 JSON、network 异常。
   2. HTTP 出口收敛：所有请求走可注入的 http_get，测试永不真连外网。
-  3. 字段映射：date_ms->date(UTC+8)、标准 OHLCV、空值行丢弃。
+  3. 字段映射：date_ms->date(UTC+8)、turnover->amount、真实 vwap、空值行丢弃。
   4. API Key：唯一读取源为前端传入，绝不读环境变量；掩码不泄露完整 key；绝不进 URL。
   5. 端点行为：search 空查询/缺 key 400、fetch 缺 key 400/落盘+校验+路径穿越净化。
   6. 边界：日期先后、无效周期/复权、空数据、区间上限。
@@ -105,17 +105,18 @@ def test_fetch_ohlcv_field_mapping():
     r0 = rows[0]
     assert r0["date"] == "2020-01-02"
     assert r0["close"] == 10.5 and r0["volume"] == 1000.0
-    assert set(r0) == {"date", "open", "high", "low", "close", "volume"}
+    assert r0["amount"] == 10500.0, "turnover 应映射为 amount"
+    assert abs(r0["vwap"] - 10.5) < 1e-6, "vwap = turnover/volume = 10.5"
 
 
-def test_fetch_ignores_turnover_field():
+def test_fetch_vwap_fallback_to_typical_price():
     bars = [{
         "date_ms": F.date_to_ms("2020-01-02"), "open_price": 10.0, "high_price": 11.0,
         "low_price": 9.0, "close_price": 10.5, "volume": 0.0, "turnover": 0.0,
     }]
     rows = F.fetch_ohlcv("x", "2020-01-01", "2020-01-31", "k",
                          http_get=spy_get_factory(env_ok({"item": bars}), []))
-    assert set(rows[0]) == {"date", "open", "high", "low", "close", "volume"}
+    assert abs(rows[0]["vwap"] - 10.0) < 1e-6  # (10+11+9)/3
 
 
 def test_fetch_empty_data_raises():
@@ -206,7 +207,7 @@ def test_fetch_endpoint_saves_and_validates(tmp_path, monkeypatch):
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["ok"] and d["rows"] == 2
-    assert d["columns"] == ["date", "open", "high", "low", "close", "volume"]
+    assert "amount" in d["columns"] and "vwap" in d["columns"]
     assert d["thscode"] == "600519.SH"
     assert (tmp_path / "kline.csv").exists()
     assert d["report"]["ok"] in (True, False)  # 校验报告结构存在

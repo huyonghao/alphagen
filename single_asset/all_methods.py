@@ -71,7 +71,7 @@ def run_gp(ctx: SharedContext, steps: int, population_size: int,
 _LLM_SYSTEM = (
     "You are a quantitative alpha factor researcher. "
     "Propose ONE new alpha expression in AlphaGen prefix functional syntax, "
-    "using operators like Ref, Mean, Std, Delta, Corr and features $open/$close/$high/$low/$volume. "
+    "using operators like Ref, Mean, Std, Delta, Corr and features $open/$close/$high/$low/$volume/$vwap. "
     "Example: Sub(Div(Ref($close,20),$close),1). Reply with ONLY the expression string."
 )
 

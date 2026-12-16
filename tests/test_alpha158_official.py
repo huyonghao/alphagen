@@ -2,8 +2,8 @@
 Alpha158 官方公式契约测试。
 
 守护「计算内核的因子集合与微软 Qlib 官方 Alpha158DL 公式定义一致」：
-  - 公式常量完整（9 K线 + 3 价格 + 29 滚动类）
-  - compute_alpha158 产出的 157 个因子名 == 公式定义集合
+  - 官方公式常量完整（9 K线 + 4 价格 + 29 滚动类）
+  - compute_alpha158 产出的 158 个因子名 == 官方因子名集合
   - 关键因子的数值与官方表达式语义一致（KMID/KLEN/ROC/BETA/RSI 等）
 """
 import sys
@@ -26,15 +26,15 @@ from single_asset.alpha158_official import (
 
 def test_official_formula_constants_complete():
     assert len(KBAR_FORMULAS) == 9
-    assert len(PRICE_FORMULAS) == 3
+    assert len(PRICE_FORMULAS) == 4
     assert len(ROLLING_TEMPLATES) == 29
     assert WINDOWS == QLIB_WINDOWS == [5, 10, 20, 30, 60]
 
 
 def test_official_factor_names_count():
     names = official_factor_names()
-    assert len(names) == 157
-    assert len(set(names)) == 157, "因子名不得重复"
+    assert len(names) == 158
+    assert len(set(names)) == 158, "官方因子名不得重复"
 
 
 def test_expand_rolling_formulas_count():
@@ -56,7 +56,7 @@ def test_compute_alpha158_matches_official_names():
         "volume": rng.integers(1000, 10000, n).astype(float),
     }, index=pd.date_range("2020-01-01", periods=n))
     out = compute_alpha158(df)
-    assert len(out) == 157
+    assert len(out) == 158
     assert set(out) == set(official_factor_names())
 
 

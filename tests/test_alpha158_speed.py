@@ -95,7 +95,7 @@ def test_short_series_returns_nan(d):
 
 
 def test_compute_alpha158_factor_set_complete():
-    """向量化后 157 因子集合仍完整（因子名不增不减）。"""
+    """向量化后 158 因子集合仍完整（因子名不增不减）。"""
     s = _series_with_nan(n=400)
     df = pd.DataFrame({
         "open": s * 0.99, "high": s * 1.01, "low": s * 0.98,

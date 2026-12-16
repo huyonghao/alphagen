@@ -151,7 +151,7 @@ def _adjust_single(
     if df["date"].isna().any():
         raise CorporateActionError("行情数据 date 列包含无法解析的值")
     df = df.sort_values("date").reset_index(drop=True)
-    price_cols = [c for c in ("open", "high", "low", "close", "adj_close") if c in df.columns]
+    price_cols = [c for c in ("open", "high", "low", "close", "vwap", "adj_close") if c in df.columns]
     if not price_cols:
         raise CorporateActionError("行情数据缺少价格列")
 

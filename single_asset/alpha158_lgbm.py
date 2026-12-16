@@ -7,7 +7,7 @@ Alpha158 + LightGBM 监督学习基线 —— 两种评价口径（单标的时�
   能不能超过『一堆经典手工因子 + 一个强监督学习模型』？」
 
 本模块就是那个强对手：
-    - 特征 X：Alpha158 的 157 个价量因子（复用 alpha158.compute_alpha158）
+    - 特征 X：Qlib Alpha158 的 158 个价量因子（复用 alpha158.compute_alpha158）
     - 标签 y：未来 h 日收益 close[t+h]/close[t]-1（与因子挖掘完全相同的 target）
     - 模型  ：LightGBM 梯度提升树（监督学习，拟合 X -> y）
     - 评价  ：样本外 IC（复用 single_asset.calculator 的同一套 IC 函数）
@@ -191,7 +191,7 @@ def run_single_lgbm(
     raw = raw.sort_index().dropna(subset=["open", "high", "low", "close", "volume"])
 
     facs = compute_alpha158(raw, windows=WINDOWS)
-    X = pd.DataFrame(facs)                       # [T, 157]，index=日期
+    X = pd.DataFrame(facs)                       # [T, 158]，index=日期
     feature_names = list(X.columns)
     close = raw["close"].astype(float)
     n = len(raw)
@@ -324,7 +324,7 @@ def run_cross_lgbm(
     target = close_w.shift(-target_horizon) / close_w - 1.0
     dates = close_w.index
 
-    # 组装长表：index=(date, instrument)，列=157 因子；标签 y
+    # 组装长表：index=(date, instrument)，列=158 因子；标签 y
     X_all = pd.DataFrame({name: f.stack() for name, f in factors.items()})
     y_all = target.stack().rename("y")
     X_all = X_all.reindex(y_all.index)

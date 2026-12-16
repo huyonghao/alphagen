@@ -36,11 +36,12 @@ KBAR_FORMULAS: dict[str, str] = {
     "KSFT2": "(2*$close-$high-$low)/($high-$low+1e-12)",
 }
 
-# 价格因子（3 个，窗口 0）
+# 价格因子（4 个，窗口 0）
 PRICE_FORMULAS: dict[str, str] = {
     "OPEN0": "$open/$close",
     "HIGH0": "$high/$close",
     "LOW0": "$low/$close",
+    "VWAP0": "$vwap/$close",
 }
 
 # 滚动因子（29 类 × 每窗口）：模板中 {d} 为窗口，官方表达式字符串。
@@ -121,6 +122,7 @@ PRICE_ALPHAGEN_FORMULAS: dict[str, str] = {
     "OPEN0": "Div($open,$close)",
     "HIGH0": "Div($high,$close)",
     "LOW0": "Div($low,$close)",
+    "VWAP0": "Div($vwap,$close)",
 }
 
 # 复用子表达式，保证 29 个模板与官方定义逐项对齐（而非另写一套近似公式）。
@@ -175,7 +177,7 @@ ROLLING_ALPHAGEN_TEMPLATES: dict[str, str] = {
 
 
 def alpha158_expressions(windows: list[int] | None = None) -> dict[str, str]:
-    """展开 157 个 Alpha158 因子为 AlphaGen 前缀表达式。
+    """展开 158 个 Alpha158 因子为 AlphaGen 前缀表达式。
 
     因子名与 ``official_factor_names()`` 完全一致；`{d}` 由传入窗口填充。
     这是「每个因子都可被表达式实验室 / RL / GP / LLM / 回测直接载入」的真相源。

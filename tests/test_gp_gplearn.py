@@ -34,7 +34,7 @@ def test_translate_basic(feature_exprs):
 
 
 def test_translate_nested(feature_exprs):
-    out = program_to_alphaexpr("sub(div(X1, X5), 0.5)", feature_exprs)
+    out = program_to_alphaexpr("sub(div(X1, X6), 0.5)", feature_exprs)
     assert out == "Sub(Div($close,Ref($close,5)),0.5)"
     # 结果必须能被 AlphaGen parser 解析成合法 Expression
     expr = ExpressionParser(OPERATORS).parse(out)
@@ -70,7 +70,7 @@ def test_translate_all_features_parseable(feature_exprs):
 # 2. 预计算特征数值
 # ---------------------------------------------------------------------------
 def test_feature_values_shapes():
-    T, F, N = 100, 9, 1
+    T, F, N = 100, 6, 1
     arr = np.random.default_rng(0).normal(10, 1, (T, F, N))
     for e in build_feature_library([5, 20]):
         v = _feature_values(e, arr)

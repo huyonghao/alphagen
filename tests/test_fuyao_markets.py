@@ -2,7 +2,7 @@
 
 守护点：
   1) 按 asset_type + mode 路由到 fuyao 上游对应端点，参数与文档契约一致；
-  2) 字段映射到平台标准 OHLCV（含 open_interest/拆表 instrument）；
+  2) 字段映射到平台标准 OHLCV（含 amount/vwap/open_interest/拆表 instrument）；
   3) 不支持组合（LOF 历史、指数周线、期货批量、非当前交易日分时）明确报错；
   4) 端点落盘、配额/路径安全、响应字段完整且前端 catalog 全覆盖（契约测试另测）。
 """
@@ -87,8 +87,7 @@ def test_index_historical_routes_without_adjust():
     q = qs(calls[0]["url"])
     assert q["thscode"] == ["000001.SH"] and q["interval"] == ["1d"]
     assert "adjust" not in q
-    assert rows[0]["close"] == 10.5
-    assert set(rows[0]) == {"date", "open", "high", "low", "close", "volume"}
+    assert rows[0]["close"] == 10.5 and rows[0]["amount"] == 10500.0
 
 
 def test_index_weekly_rejected():
@@ -212,7 +211,7 @@ def test_snapshot_a_share_single_and_multi():
     row = rows[0]
     assert row["date"] == "2026-12-16"
     assert row["close"] == 1277.8 and row["open"] == 1252.08
-    assert row["prev_close"] == 1256 and row["close"] == 1277.8
+    assert row["amount"] == 3937375200 and row["prev_close"] == 1256
     assert "instrument" not in row
 
     calls = []
@@ -265,7 +264,7 @@ def test_futures_intraday_maps_points_and_params():
     assert len(rows) == 1
     assert rows[0]["date"] == "2026-01-09 09:30:00"
     assert rows[0]["open"] == rows[0]["high"] == rows[0]["low"] == rows[0]["close"] == 78200
-    assert set(rows[0]) == {"date", "open", "high", "low", "close", "volume"}
+    assert rows[0]["amount"] == 4692000
 
 
 def test_options_intraday_route_and_validation():

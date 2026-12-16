@@ -49,7 +49,7 @@ web\start.bat              # Windows
 | single | 单标的 CSV / Parquet，日期为 index | `open/high/low/close/volume` |
 | cross | long 面板 CSV / Parquet | 上述 5 列 + `date` + `instrument` |
 
-可选 `turnover_rate / adj_close`（有真实值优先，否则由 OHLCV 派生）。导入时自动校验缺列、非数值、inf/NaN、负价格、行数/标的数并给出口径推荐；脏数据在入口被拒绝。
+可选 `amount / turnover_rate / adj_close / vwap`（有真实值优先，否则由 OHLCV 派生）。导入时自动校验缺列、非数值、inf/NaN、负价格、行数/标的数并给出口径推荐；脏数据在入口被拒绝。
 
 ## 方法、特征与算子
 
@@ -63,7 +63,7 @@ web\start.bat              # Windows
 
 五种方法共享同一套评价、入池与 IC 函数；挖掘方法产出新表达式与因子池，基线提供对照基准。
 
-- **9 个特征**（`FeatureType` 为唯一真相源）：`OPEN/CLOSE/HIGH/LOW/VOLUME` + 派生 `RETURN/TURNOVER_RATE/ADJ_CLOSE/TR`。
+- **11 个特征**（`FeatureType` 为唯一真相源）：`OPEN/CLOSE/HIGH/LOW/VOLUME/VWAP` + 派生 `AMOUNT/RETURN/TURNOVER_RATE/ADJ_CLOSE/TR`。
 - **44 个算子**：一元 8、二元 8、滚动 28（含 pair rolling），`expression.Operators` / `config` / `catalog` 三处一致；Alpha158 全量因子以表达式预设入库。
 
 ## 研究与稳健性
@@ -93,7 +93,7 @@ web\start.bat              # Windows
 
 同花顺 fuyao API Key 仅由前端随请求头/请求体传入，不进入 URL、日志、磁盘或回显。
 
-fuyao 行情覆盖（`/api/data/fuyao/fetch`，参数全部由 catalog 驱动前端展示）：资产类型支持 A 股 `a-share`、A 股/同花顺指数 `a-share-index`、场内 ETF `fund-etf`、场内 LOF `fund-lof`（快照）、期货 `futures` / 商品指数 `futures-commodity-index`、期权 `options`；模式支持历史 K 线 `history`（A 股 1d/1w/1mo，指数/ETF 1d 最长 5 年，期货/期权日线可留空日期取最近 100 根）、批量面板 `batch`（最多 10 个代码，输出 `instrument` 列）、行情快照 `snapshot`（A 股/指数/ETF/LOF）、分时 `intraday`（期货/期权当日分时，`session` 可选盘前/盘中/盘后）。标的检索支持 `exchange` 与 `asset_type` 过滤；返回统一映射为平台标准 OHLCV（期货/期权含 `open_interest`，分时单点 OHLC）。
+fuyao 行情覆盖（`/api/data/fuyao/fetch`，参数全部由 catalog 驱动前端展示）：资产类型支持 A 股 `a-share`、A 股/同花顺指数 `a-share-index`、场内 ETF `fund-etf`、场内 LOF `fund-lof`（快照）、期货 `futures` / 商品指数 `futures-commodity-index`、期权 `options`；模式支持历史 K 线 `history`（A 股 1d/1w/1mo，指数/ETF 1d 最长 5 年，期货/期权日线可留空日期取最近 100 根）、批量面板 `batch`（最多 10 个代码，输出 `instrument` 列）、行情快照 `snapshot`（A 股/指数/ETF/LOF）、分时 `intraday`（期货/期权当日分时，`session` 可选盘前/盘中/盘后）。标的检索支持 `exchange` 与 `asset_type` 过滤；返回统一映射为平台 OHLCV（含 `amount/vwap`，期货/期权含 `open_interest`，分时单点 OHLC）。
 
 ## 公网部署
 

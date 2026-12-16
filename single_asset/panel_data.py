@@ -8,7 +8,7 @@
     横截面就是原生形态：N=标的数>1。单标的只是 N=1 的特例（SingleAssetData）。
 
 输入格式（long 面板 CSV/Parquet）：
-    date,instrument,open,high,low,close,volume
+    date,instrument,open,high,low,close,volume[,vwap]
     每个 (date, instrument) 一行；日期对齐到统一交易日历，标的对齐到统一标的列表。
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ class PanelData:
 
     构造 [T, F, N] 张量：
         T = 交易日数（含回看/前视 buffer）
-        F = 特征数（默认 9：OHLCV + RETURN/TURNOVER_RATE/ADJ_CLOSE/TR）
+        F = 特征数（默认 6：OHLCV + VWAP）
         N = 标的数
 
     与 SingleAssetData 完全同构，只是最后一维 N>1，因此表达式/算子/RL 环境原样可用。
@@ -54,7 +54,7 @@ class PanelData:
         # 面板字段必须先识别并规范标的列，归一化器才能按标的派生时序字段。
         df = df.rename(columns={c: "instrument" for c in df.columns
                                 if c in {"symbol", "ticker", "code", "asset"}})
-        df = _normalize_columns(df)  # 归一化 OHLCV 列名并派生字段
+        df = _normalize_columns(df)  # 归一化 OHLCV 列名、补 vwap
         if "date" not in df.columns or "instrument" not in df.columns:
             raise ValueError(
                 "横截面模式需要 long 格式数据，含列: date,instrument,open,high,low,close,volume"
@@ -96,7 +96,8 @@ class PanelData:
         col_map = {
             FeatureType.OPEN: "open", FeatureType.CLOSE: "close",
             FeatureType.HIGH: "high", FeatureType.LOW: "low",
-            FeatureType.VOLUME: "volume", FeatureType.RETURN: "return",
+            FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
+            FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
             FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
             FeatureType.TR: "tr",
         }

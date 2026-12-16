@@ -8,7 +8,7 @@
     只要提供同名接口，expression.py / operator 全部原样可用，无需改源码。
 
 单标的做法：
-    把“股票数”维度固定为 1，data.data 形状 = [天数, F, 1]。
+    把“股票数”维度固定为 1，data.data 形状 = [天数, 6, 1]。
     不再依赖 Qlib / baostock，直接吃一份 OHLCV 的 CSV/DataFrame。
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ import torch
 from alphagen.data.feature_type import FeatureType  # 项目唯一真相源
 
 
-DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, RETURN, TURNOVER_RATE, ADJ_CLOSE, TR]
+DEFAULT_FEATURES = list(FeatureType)  # [OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP, AMOUNT, RETURN, TURNOVER_RATE, ADJ_CLOSE, TR]
 
 # 列名别名表（单一真相源）：data / panel_data / validate 三处共用，避免规则漂移。
 COLUMN_ALIASES = {
@@ -32,7 +32,9 @@ COLUMN_ALIASES = {
     "low": "low", "l": "low",
     "close": "close", "c": "close", "price": "close",
     "volume": "volume", "vol": "volume", "v": "volume",
-    # 派生字段别名（有真实列则用真实值，缺列时自动派生，见 _derive_fields）
+    "vwap": "vwap",
+    # 本轮新增字段别名（有真实列则用真实值，缺列时自动派生，见 _derive_fields）
+    "amount": "amount", "amt": "amount", "turnover_value": "amount", "money": "amount",
     "return": "return", "returns": "return", "ret": "return", "pct_change": "return",
     "turnover_rate": "turnover_rate", "turnover": "turnover_rate",
     "turnrate": "turnover_rate", "turn": "turnover_rate",
@@ -52,12 +54,15 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
     """为新增的可选字段派生数值列：有真实列用真实值，缺列则按 OHLCV 派生。
 
     全部派生规则对现有纯 OHLCV 数据向后兼容——不会因为缺列而报错：
+      - amount        : close × volume（成交额近似）
       - return        : close.pct_change()，首日填 0
       - turnover_rate : volume / volume.rolling(20).mean()（量比代理换手率）
       - adj_close     : 回退到 close（无复权因子时以前复权价近似）
       - tr            : 真实波幅 max(H-L, |H-C_prev|, |L-C_prev|)，首行退化为 H-L；
                         横截面按 instrument 分组、日期排序后计算，绝不跨标的串数据
     """
+    if "amount" not in df.columns:
+        df["amount"] = df["close"] * df["volume"]
     # 在 _normalize_columns 中已按日期排序；横截面派生必须逐标的独立计算。
     if "return" not in df.columns:
         if "instrument" in df.columns:
@@ -84,7 +89,7 @@ def _derive_fields(df: pd.DataFrame) -> pd.DataFrame:
     if "tr" not in df.columns:
         df["tr"] = _derive_true_range(df)
     # 派生列中出现 inf（如 close 前值为 0）一律置 0，避免污染因子
-    for c in ("return", "turnover_rate", "adj_close", "tr"):
+    for c in ("amount", "return", "turnover_rate", "adj_close", "tr"):
         df[c] = df[c].replace([np.inf, -np.inf], 0.0)
     return df
 
@@ -147,7 +152,10 @@ def _normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
         df = df.sort_values(sort_cols, kind="mergesort").reset_index(drop=True)
     else:
         df = df.sort_index(kind="stable")
-    # 派生字段：派生或保留真实列
+    # VWAP 缺失时用典型价近似（(H+L+C)/3），也可自行填真实成交额/成交量
+    if "vwap" not in df.columns:
+        df["vwap"] = (df["high"] + df["low"] + df["close"]) / 3.0
+    # 新增字段：派生或保留真实列
     df = _derive_fields(df)
     return df
 
@@ -160,7 +168,7 @@ class SingleAssetData:
     df : pd.DataFrame
         必须含 open/high/low/close/volume（列名大小写不敏感），索引为日期或含 date 列。
     features : list[FeatureType]
-        要暴露给表达式的特征，默认全部特征。
+        要暴露给表达式的特征，默认全部 6 个。
     max_backtrack_days : int
         表达式可回看的历史天数上限（Ref(x, 20d)、Mean(x,20d) 等需要）。
     max_future_days : int
@@ -193,7 +201,8 @@ class SingleAssetData:
         col_map = {
             FeatureType.OPEN: "open", FeatureType.CLOSE: "close",
             FeatureType.HIGH: "high", FeatureType.LOW: "low",
-            FeatureType.VOLUME: "volume", FeatureType.RETURN: "return",
+            FeatureType.VOLUME: "volume", FeatureType.VWAP: "vwap",
+            FeatureType.AMOUNT: "amount", FeatureType.RETURN: "return",
             FeatureType.TURNOVER_RATE: "turnover_rate", FeatureType.ADJ_CLOSE: "adj_close",
             FeatureType.TR: "tr",
         }
@@ -315,7 +324,7 @@ def load_data(
     """从 CSV 或 Parquet 读取单标的数据（按扩展名自动识别）。
 
     文件需含 date/open/high/low/close/volume 列（大小写不敏感，见 _normalize_columns）；
-    索引为日期或含 date 列均可。
+    索引为日期或含 date 列均可。vwap 缺失时自动用典型价 (H+L+C)/3 补齐。
 
     数据源举例（存成 CSV/Parquet 均可）：
       - 股票/ETF（A股）: akshare  stock_zh_a_hist(symbol, adjust="hfq")

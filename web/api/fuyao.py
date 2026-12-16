@@ -232,11 +232,21 @@ def _bar_row(
     h = it.get("high_price")
     low = it.get("low_price")
     volume = it.get("volume")
+    amount = it.get("turnover")
+    vwap: Optional[float] = None
+    try:
+        if amount is not None and volume and float(volume) > 0:
+            vwap = float(amount) / float(volume)
+    except (TypeError, ValueError):
+        vwap = None
+    if vwap is None:
+        triple = [x for x in (o, h, low) if x is not None]
+        vwap = sum(float(x) for x in triple) / len(triple) if triple else float(close)
     raw_date = it.get(date_key)
     row: Dict[str, Any] = {
         "date": ms_to_datetime(raw_date) if intraday else ms_to_date(raw_date),
         "open": o, "high": h, "low": low, "close": close,
-        "volume": volume,
+        "volume": volume, "amount": amount, "vwap": round(float(vwap), 6),
     }
     if it.get("open_interest") is not None:
         row["open_interest"] = it.get("open_interest")
@@ -397,7 +407,7 @@ def fetch_ohlcv(
     *,
     asset_type: str = "a-share",
 ) -> List[Dict[str, Any]]:
-    """按资产类型拉单只标的历史 K 线，转成平台标准 OHLCV 行。
+    """按资产类型拉单只标的历史 K 线，转成平台标准 OHLCV 行（含 amount/vwap）。
 
     支持：a-share / a-share-index / fund-etf / futures / futures-commodity-index / options。
     """
@@ -505,6 +515,16 @@ def fetch_snapshot(
         h = it.get("high_price")
         low = it.get("low_price")
         volume = it.get("volume")
+        amount = it.get("turnover")
+        triple = [float(x) for x in (o, h, low, close) if x is not None]
+        vwap = None
+        try:
+            if amount is not None and volume and float(volume) > 0:
+                vwap = float(amount) / float(volume)
+        except (TypeError, ValueError):
+            vwap = None
+        if vwap is None:
+            vwap = sum(triple) / len(triple) if triple else float(close)
         row: Dict[str, Any] = {
             "date": snap_date,
             "open": o if o is not None else close,
@@ -512,6 +532,8 @@ def fetch_snapshot(
             "low": low if low is not None else close,
             "close": close,
             "volume": volume,
+            "amount": amount,
+            "vwap": round(float(vwap), 6),
         }
         if len(codes) > 1:
             row["instrument"] = str(it.get("thscode") or "")
@@ -573,6 +595,8 @@ def fetch_intraday(
             "date": ms_to_datetime(ts),
             "open": price, "high": price, "low": price, "close": price,
             "volume": it.get("volume"),
+            "amount": it.get("turnover"),
+            "vwap": round(float(price), 6),
         })
     if not rows:
         raise FuyaoError(f"{code} 无分时数据（fuyao 端外仅支持当前交易日）")

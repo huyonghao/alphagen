@@ -87,7 +87,9 @@ FEATURES: List[Dict[str, Any]] = [
     {"name": "$high", "key": "high", "desc": "最高价"},
     {"name": "$low", "key": "low", "desc": "最低价"},
     {"name": "$volume", "key": "volume", "desc": "成交量"},
-    # 派生字段（均可由 OHLCV 派生，缺列时自动回退）
+    {"name": "$vwap", "key": "vwap", "desc": "成交量加权均价"},
+    # 本轮新增（均可由 OHLCV 派生，缺列时自动回退）
+    {"name": "$amount", "key": "amount", "desc": "成交额 close×volume【新】"},
     {"name": "$return", "key": "return", "desc": "日收益率 pct_change【新】"},
     {"name": "$turnover_rate", "key": "turnover_rate", "desc": "换手率(量比代理)【新】"},
     {"name": "$adj_close", "key": "adj_close", "desc": "复权收盘价(缺列回退close)【新】"},
@@ -333,7 +335,7 @@ METHODS: List[Dict[str, Any]] = [
         "tag": "alpha158_lgbm",
         "category": "baseline",
         "color": "#c2410c",
-        "desc": "★ 强监督学习基线：用 Alpha158 的 157 个因子作特征训练 LightGBM 预测未来收益，样本外 IC 可直接与因子挖掘对比——用来检验『挖出的因子能否超过机器学习的手工因子基线』。single=时序口径，cross=横截面口径。",
+        "desc": "★ 强监督学习基线：用 Alpha158 的 158 个因子作特征训练 LightGBM 预测未来收益，样本外 IC 可直接与因子挖掘对比——用来检验『挖出的因子能否超过机器学习的手工因子基线』。single=时序口径，cross=横截面口径。",
         "entry": "single_asset.alpha158_lgbm",
         "params": [
             {"key": "mode", "label": "评价口径", "type": "select",
@@ -592,7 +594,7 @@ EXPRESSION_PRESETS = [
 ]
 
 # Alpha158 全量因子：由官方公式派生出的 AlphaGen 前缀表达式，
-# 前端「示例」Tab 自动渲染为可一键载入的 157 条预设。
+# 前端「示例」Tab 自动渲染为可一键载入的 158 条预设。
 EXPRESSION_PRESETS += [
     {"name": f"Alpha158 · {name}", "expr": expr}
     for name, expr in alpha158_expressions().items()
