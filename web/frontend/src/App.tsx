@@ -2,6 +2,7 @@ import * as React from "react"
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import { Loader2 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
 
 // 路由级懒加载：首屏只加载当前页，降低初始包体与等待时间
 const Overview = React.lazy(() => import("@/pages/Overview"))
@@ -26,6 +27,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppShell>
+        <ErrorBoundary>
         <React.Suspense fallback={<PageLoading />}>
           <Routes>
             <Route path="/" element={<Overview />} />
@@ -40,6 +42,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </React.Suspense>
+        </ErrorBoundary>
       </AppShell>
     </BrowserRouter>
   )

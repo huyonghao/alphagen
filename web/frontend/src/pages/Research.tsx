@@ -223,6 +223,11 @@ export default function Research() {
     return o
   }
 
+  const searchKnowledge = () => run(async () => {
+    const d = await api.knowledgeSearch({ query: kbQuery, category: kbCategory || undefined, tag: kbTag || undefined, limit: kbCfg.limit })
+    setKbItems(d.items || [])
+  }, "搜索完成")
+
   const submitKnowledge = async () => {
     if (!kbForm.name.trim() || !kbForm.expression.trim()) {
       setError("请填写因子名称与表达式")
@@ -610,7 +615,14 @@ export default function Research() {
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle className="text-base">因子列表</CardTitle>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input className="h-8 w-36 text-xs" placeholder="搜索名称/表达式/标签" value={kbQuery} onChange={(e) => setKbQuery(e.target.value)} />
+                  <Input
+                    className="h-8 w-36 text-xs"
+                    placeholder="搜索名称/表达式/标签"
+                    aria-label="搜索知识库"
+                    value={kbQuery}
+                    onChange={(e) => setKbQuery(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") searchKnowledge() }}
+                  />
                   <select className="h-8 rounded-md border bg-background px-2 text-xs" value={kbCategory} onChange={(e) => setKbCategory(e.target.value)}>
                     <option value="">全部分类</option>
                     {(catalog?.knowledge_categories || []).map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
@@ -623,15 +635,12 @@ export default function Research() {
                         onChange={(e) => setKbCfg({ ...kbCfg, limit: Number(e.target.value) })} />
                     </div>
                   ))}
-                  <Button variant="outline" size="sm" onClick={() => run(loadKnowledge)}><RefreshCw className="h-4 w-4" /></Button>
+                  <Button variant="outline" size="sm" aria-label="刷新知识库列表" title="刷新知识库列表" onClick={() => run(loadKnowledge)}><RefreshCw className="h-4 w-4" /></Button>
                   <Button variant="outline" size="sm" onClick={() => run(async () => {
                     const d = await api.knowledgeStats()
                     setKbStats(d.stats || null)
                   })}>刷新统计</Button>
-                  <Button variant="outline" size="sm" onClick={() => run(async () => {
-                    const d = await api.knowledgeSearch({ query: kbQuery, category: kbCategory || undefined, tag: kbTag || undefined, limit: kbCfg.limit })
-                    setKbItems(d.items || [])
-                  })}><Search className="mr-1 h-4 w-4" />搜索</Button>
+                  <Button variant="outline" size="sm" onClick={searchKnowledge}><Search className="mr-1 h-4 w-4" />搜索</Button>
                   <Button variant="outline" size="sm" onClick={() => run(async () => {
                     const d = await api.knowledgeExport()
                     setExportMd(d.markdown || "")

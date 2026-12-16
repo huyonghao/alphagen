@@ -130,6 +130,9 @@ export default function Backtest() {
             <Button className="w-full" onClick={run} disabled={busy}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />} 运行回测
             </Button>
+            <Button variant="outline" size="sm" className="w-full" onClick={() => nav("/expression", { state: { expression: expr } })}>
+              在表达式实验室中打开
+            </Button>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
               注：本项目为单标的择时简化回测，未采用原项目 Qlib 的 TopkDropoutStrategy 多股票组合策略。图中「基准净值」为买入持有，即「方法对比」页的 Naive 基线（样本外起点买入后不动），可直观看出策略是否跑赢「不折腾」下限。
             </p>

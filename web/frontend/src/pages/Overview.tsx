@@ -13,7 +13,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { api } from "@/lib/api"
-import { pnlColorClass } from "@/lib/utils"
+import { cn, pnlColorClass } from "@/lib/utils"
+import { RefreshCw } from "lucide-react"
 
 const STATUS_MAP: Record<string, { label: string; variant: any }> = {
   done: { label: "已完成", variant: "success" },
@@ -24,10 +25,16 @@ const STATUS_MAP: Record<string, { label: string; variant: any }> = {
   interrupted: { label: "已中断", variant: "secondary" },
 }
 
-function KpiCard({ title, value, delta, trend, icon: Icon, color }: any) {
+function KpiCard({ title, value, delta, trend, icon: Icon, color, onClick }: any) {
   const up = (delta ?? 0) >= 0
   return (
-    <Card>
+    <Card
+      className={cn(onClick && "cursor-pointer transition-shadow hover:shadow-md")}
+      onClick={onClick}
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick() } } : undefined}
+    >
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
         <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
         <Icon className="h-4 w-4 text-muted-foreground" style={{ color }} />
@@ -82,6 +89,7 @@ export default function Overview() {
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState("")
   const [refreshing, setRefreshing] = React.useState(false)
+  const [updatedAt, setUpdatedAt] = React.useState<string>("")
 
   const refresh = React.useCallback(async () => {
     setLoadError("")
@@ -96,6 +104,7 @@ export default function Overview() {
     if (failed.length === results.length) setLoadError("无法连接后端服务，请确认服务已启动")
     else if (failed.length > 0) setLoadError(`${failed.length} 项数据加载失败，指标可能不完整`)
     setLoading(false)
+    setUpdatedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }))
   }, [])
 
   React.useEffect(() => { refresh() }, [refresh])
@@ -128,6 +137,16 @@ export default function Overview() {
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-end gap-2 text-[11px] text-muted-foreground">
+        {updatedAt && <span>更新于 {updatedAt}</span>}
+        <Button
+          variant="ghost" size="sm" className="h-7 px-2 text-[11px]"
+          disabled={refreshing}
+          onClick={() => { setRefreshing(true); refresh().finally(() => setRefreshing(false)) }}
+        >
+          <RefreshCw className={cn("mr-1 h-3 w-3", refreshing && "animate-spin")} /> 刷新
+        </Button>
+      </div>
       {loadError && (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <span>{loadError}</span>
@@ -145,12 +164,12 @@ export default function Overview() {
         </div>
       ) : (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" />
-        <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" />
-        <KpiCard title="最佳池总收益率" value={<span className={pnlColorClass(bestRet)}>{fmtPct(bestRet)}</span>} trend="样本外 · 真实落盘" icon={TrendingUp} color="#dc2626" />
-        <KpiCard title="最佳池最大回撤" value={fmtPct(bestMdd)} trend="样本外 · 越小越好" icon={ArrowDownRight} color="#64748b" />
-        <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" />
-        <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" />
+        <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" onClick={() => nav("/pool")} />
+        <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" onClick={() => nav("/pool")} />
+        <KpiCard title="最佳池总收益率" value={<span className={pnlColorClass(bestRet)}>{fmtPct(bestRet)}</span>} trend="样本外 · 真实落盘" icon={TrendingUp} color="#dc2626" onClick={() => nav("/pool")} />
+        <KpiCard title="最佳池最大回撤" value={fmtPct(bestMdd)} trend="样本外 · 越小越好" icon={ArrowDownRight} color="#64748b" onClick={() => nav("/pool")} />
+        <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" onClick={() => nav("/mining")} />
+        <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" onClick={() => nav("/data")} />
       </div>
       )}
 

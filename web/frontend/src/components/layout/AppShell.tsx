@@ -3,7 +3,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom"
 import {
   LayoutDashboard, FlaskConical, Braces, Layers3, Database,
   LineChart, GitCompareArrows, Settings2, ShieldCheck, ChevronLeft, PanelLeft,
-  Search, Bell, ExternalLink, CircleHelp, Activity, Zap, Keyboard, RefreshCw,
+  Search, Bell, ExternalLink, CircleHelp, Activity, Zap, Keyboard, RefreshCw, X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -222,6 +222,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
           <aside className="absolute left-0 top-0 h-full w-60 shadow-xl">
             <SidebarInner />
+            <button
+              type="button"
+              aria-label="关闭导航菜单"
+              onClick={() => setMobileOpen(false)}
+              className="absolute right-2 top-3 rounded-md p-1.5 text-sidebar-foreground/70 hover:bg-sidebar-accent"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </aside>
         </div>
       )}

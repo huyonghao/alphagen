@@ -108,6 +108,16 @@ export default function Mining() {
     api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
   }
 
+  // 存在运行中/排队任务时自动刷新任务列表
+  const hasActiveTask = tasks.some((t) => t.status === "running" || t.status === "queued")
+  React.useEffect(() => {
+    if (!hasActiveTask) return
+    const id = window.setInterval(() => {
+      api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
+    }, 4000)
+    return () => window.clearInterval(id)
+  }, [hasActiveTask])
+
   function setValue(key: string, val: any) {
     setValues((v) => ({ ...v, [key]: val }))
   }
@@ -222,7 +232,19 @@ export default function Mining() {
               <CardTitle className="text-base">参数配置</CardTitle>
               <CardDescription>所有选项均映射自后端脚本</CardDescription>
             </div>
-            {method && <Badge variant="outline">{method.params.length} 个参数</Badge>}
+            {method && (
+              <div className="flex items-center gap-1.5">
+                <Badge variant="outline">{method.params.length} 个参数</Badge>
+                <Button
+                  variant="ghost" size="sm" className="h-7 px-2 text-[11px]"
+                  onClick={() => {
+                    if (!method) return
+                    initValues(method)
+                    toast.info("已重置参数为默认值")
+                  }}
+                >重置默认</Button>
+              </div>
+            )}
           </CardHeader>
           <CardContent className="space-y-5">
             {method?.params.map((p) => {
@@ -258,7 +280,7 @@ export default function Mining() {
                 {command || "点击「预览命令」生成，或直接「启动训练」"}
               </code>
               {command && (
-                <button onClick={() => copy(command)} className="absolute right-3 top-3 rounded bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700">
+                <button onClick={() => copy(command)} aria-label="复制命令" title="复制命令" className="absolute right-3 top-3 rounded bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700">
                   {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
               )}
