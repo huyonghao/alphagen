@@ -157,10 +157,15 @@ export default function Overview() {
         <Card className="lg:col-span-4">
           <CardHeader>
             <CardTitle className="text-base">策略净值曲线</CardTitle>
-            <CardDescription>当前回测配置在演示数据上的真实计算结果（信号→仓位）；可在「策略回测」页调整</CardDescription>
+            <CardDescription>默认回测配置（示例 OHLCV 输入）的真实计算结果（信号→仓位）；可在「策略回测」页调整输入与参数</CardDescription>
           </CardHeader>
           <CardContent className="pl-2">
             <div className="h-[280px]">
+              {equityData.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                  暂无回测结果，请到「策略回测」页运行以获取真实净值曲线
+                </div>
+              ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={equityData} margin={{ left: 8, right: 8, top: 8 }}>
                   <defs>
@@ -176,6 +181,7 @@ export default function Overview() {
                   <Area type="monotone" dataKey="strategy" name="策略净值" stroke="#2563eb" strokeWidth={2} fill="url(#eqGrad)" dot={false} />
                 </AreaChart>
               </ResponsiveContainer>
+              )}
             </div>
           </CardContent>
         </Card>
