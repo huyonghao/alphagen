@@ -1,7 +1,7 @@
-"""新增特征字段守护测试（amount/return/turnover_rate/adj_close/tr）。
+"""派生特征字段守护测试（return/turnover_rate/adj_close/tr）。
 
 三条铁律覆盖：
-  1. 派生正确性：纯 OHLCV 数据能派生出 5 个新字段，且数值可验证；
+  1. 派生正确性：纯 OHLCV 数据能派生出 4 个派生字段，且数值可验证；
   2. 真实列优先：CSV 提供了新字段列时保留真实值而非覆盖；
   3. 端到端可用：表达式引擎能把新字段当 Feature 求值；前后端 catalog 一致；
   4. TR 真实波幅：单标的数值正确、横截面按标的分组不串数据、ATR 表达式可组合。
@@ -28,26 +28,27 @@ def _frame(n=120):
 
 
 def test_feature_type_new_values():
-    assert int(FeatureType.AMOUNT) == 6
-    assert int(FeatureType.RETURN) == 7
-    assert int(FeatureType.TURNOVER_RATE) == 8
-    assert int(FeatureType.ADJ_CLOSE) == 9
-    assert int(FeatureType.TR) == 10
-    assert len(FeatureType) == 11
+    assert int(FeatureType.RETURN) == 5
+    assert int(FeatureType.TURNOVER_RATE) == 6
+    assert int(FeatureType.ADJ_CLOSE) == 7
+    assert int(FeatureType.TR) == 8
+    assert len(FeatureType) == 9
 
 
 def test_derive_fields_from_ohlcv_only():
     """纯 OHLCV 必须能派生出全部 4 个字段，不报错、无 NaN/inf。"""
     df = _derive_fields(_normalize_columns(_frame()))
-    for c in ("amount", "return", "turnover_rate", "adj_close"):
+    for c in ("return", "turnover_rate", "adj_close", "tr"):
         assert c in df.columns
         assert np.isfinite(df[c].to_numpy()).all(), f"{c} 存在 NaN/inf"
 
 
-def test_amount_equals_close_times_volume():
+def test_removed_columns_are_not_present():
     df = _derive_fields(_normalize_columns(_frame()))
-    np.testing.assert_allclose(df["amount"].to_numpy(),
-                               (df["close"] * df["volume"]).to_numpy())
+    assert set(df.columns) == {
+        "date", "open", "high", "low", "close", "volume",
+        "return", "turnover_rate", "adj_close", "tr",
+    }
 
 
 def test_return_first_zero_and_pct_change():
@@ -63,22 +64,20 @@ def test_adj_close_falls_back_to_close():
 
 
 def test_real_columns_take_precedence():
-    """CSV 提供真实 amount/adj_close 列时不被派生覆盖。"""
+    """CSV 提供真实 adj_close 列时不被派生覆盖。"""
     df = _frame()
-    df["amount"] = 12345.0
     df["adj_close"] = df["close"] * 1.5
     out = _derive_fields(_normalize_columns(df))
-    assert (out["amount"] == 12345.0).all()
     np.testing.assert_allclose(out["adj_close"].to_numpy(), (df["close"] * 1.5).to_numpy())
 
 
 def test_aliases_normalized():
-    """常见别名 amount/turnrate/adjclose 归一化到标准列名。"""
+    """常见别名 turnrate/adjclose 归一化到标准列名。"""
     df = _frame().rename(columns={"volume": "v"})
     df["turnrate"] = 2.0
     df["adjclose"] = df["close"]
     out = _normalize_columns(df)
-    assert "amount" in out.columns and "turnover_rate" in out.columns and "adj_close" in out.columns
+    assert "turnover_rate" in out.columns and "adj_close" in out.columns
     assert (out["turnover_rate"] == 2.0).all()
 
 
@@ -110,25 +109,24 @@ def test_single_asset_temporal_fields_are_derived_after_sorting():
     returns = data.data[:, int(FeatureType.RETURN), 0].cpu().numpy()
     np.testing.assert_allclose(returns[1:], close[1:] / close[:-1] - 1.0, atol=1e-6)
 
-def test_single_asset_exposes_11_channels():
+def test_single_asset_exposes_9_channels():
     data = SingleAssetData(_frame(), max_backtrack_days=10, max_future_days=10)
-    assert data.data.shape[1] == 11, "数据张量应暴露 11 个特征通道"
+    assert data.data.shape[1] == 9, "数据张量应暴露 9 个特征通道"
 
 
-def test_panel_exposes_11_channels():
+def test_panel_exposes_9_channels():
     df = _frame(80)
     panel = pd.concat([
         df.assign(instrument="A"), df.assign(instrument="B"),
     ], ignore_index=True)
     data = PanelData(panel, max_backtrack_days=10, max_future_days=10)
-    assert data.data.shape[1] == 11
+    assert data.data.shape[1] == 9
 
 
 def test_expression_can_evaluate_new_features():
     """新增字段能作为 Feature 被表达式引擎求值。"""
     data = SingleAssetData(_frame(), max_backtrack_days=10, max_future_days=10)
-    for ft in (FeatureType.AMOUNT, FeatureType.RETURN,
-               FeatureType.TURNOVER_RATE, FeatureType.ADJ_CLOSE):
+    for ft in (FeatureType.RETURN, FeatureType.TURNOVER_RATE, FeatureType.ADJ_CLOSE):
         vals = Feature(ft).evaluate(data, slice(0, 1))
         assert vals.shape[0] >= 1
         assert torch.isfinite(vals).all()

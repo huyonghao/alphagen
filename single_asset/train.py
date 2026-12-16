@@ -118,7 +118,7 @@ def run(
     ----------
     data : str
         OHLCV 数据文件，支持 .csv / .csv.gz / .parquet / .feather（按扩展名自动识别）。
-        含 date/open/high/low/close/volume 列即可，vwap 可缺省。
+        含 date/open/high/low/close/volume 列即可。
     csv : str
         向后兼容的旧参数名（等价于 data）。二选一填写即可。
     target_horizon : int

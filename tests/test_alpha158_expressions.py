@@ -1,10 +1,10 @@
 """Alpha158 因子「可解析表达式 + 数值等价」契约测试。
 
 守护三件事：
-  1. 158 个官方因子都有对应的 AlphaGen 前缀表达式，且全部能被 parser 解析；
+  1. 157 个因子都有对应的 AlphaGen 前缀表达式，且全部能被 parser 解析；
   2. 这些表达式的求值结果与 pandas/numpy 基线内核 compute_alpha158() 逐因子一致
      （含 NaN 掩码一致，避免「名字对上了但数值漂移」）；
-  3. 不靠新增 FeatureType 通道实现——FeatureType 仍只有 11 个叶子特征。
+  3. 不靠新增 FeatureType 通道实现——FeatureType 仍只有 9 个叶子特征。
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _sample_frame(n: int = 280, seed: int = 42) -> pd.DataFrame:
 
 def test_alpha158_expressions_cover_all_official_names():
     exprs = alpha158_expressions()
-    assert len(exprs) == 158
+    assert len(exprs) == 157
     assert set(exprs) == set(official_factor_names())
     assert "{d}" not in "".join(exprs.values()), "窗口占位符必须全部展开"
 
@@ -85,16 +85,16 @@ def test_catalog_exposes_every_alpha158_factor_as_preset():
     names = {p["name"] for p in EXPRESSION_PRESETS}
     for factor in official_factor_names():
         assert f"Alpha158 · {factor}" in names, f"前端预设缺少 Alpha158 · {factor}"
-    assert len(EXPRESSION_PRESETS) >= 158
+    assert len(EXPRESSION_PRESETS) >= 157
 
 
 def test_alpha158_did_not_expand_feature_channels():
     """Alpha158 以算子+预设接入，不得偷偷新增行情特征通道。"""
-    assert len(FeatureType) == 11
-    assert int(FeatureType.TR) == 10
+    assert len(FeatureType) == 9
+    assert int(FeatureType.TR) == 8
     assert set(f.name.lower() for f in FeatureType) == {
-        "open", "close", "high", "low", "volume", "vwap",
-        "amount", "return", "turnover_rate", "adj_close", "tr",
+        "open", "close", "high", "low", "volume",
+        "return", "turnover_rate", "adj_close", "tr",
     }
 
 

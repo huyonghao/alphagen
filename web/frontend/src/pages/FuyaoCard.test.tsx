@@ -183,7 +183,7 @@ describe('FuyaoCard — 交互', () => {
       ok: true, name: 'cu.csv', asset_type: 'futures', mode: 'intraday', batch: false,
       thscode: 'CU2601.SHF', thscodes: ['CU2601.SHF'], session: 'intraday', trade_date: '0',
       interval: '1d', adjust: 'forward', start: '', end: '', rows: 1,
-      columns: ['date', 'open', 'high', 'low', 'close', 'volume', 'amount', 'vwap'],
+      columns: ['date', 'open', 'high', 'low', 'close', 'volume'],
       report: { ok: false, summary: '行数不足' },
     }
     ;(api.fuyaoFetch as any).mockResolvedValue(result)

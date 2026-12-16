@@ -59,11 +59,10 @@ def ensure_demo_data(demo_dir: Path | None = None) -> Path:
     high = np.maximum(open_, close) * (1 + np.abs(np.random.normal(0, 0.006, n)))
     low = np.minimum(open_, close) * (1 - np.abs(np.random.normal(0, 0.006, n)))
     volume = np.random.lognormal(14, 0.5, n)
-    vwap = (high + low + close) / 3
     df = pd.DataFrame({
         "date": dates.strftime("%Y-%m-%d"),
         "open": open_, "high": high, "low": low,
-        "close": close, "volume": volume, "vwap": vwap,
+        "close": close, "volume": volume,
     })
     df.to_csv(target, index=False)
     return target

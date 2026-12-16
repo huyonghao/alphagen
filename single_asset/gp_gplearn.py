@@ -42,7 +42,7 @@ from alphagen.data.parser import ExpressionParser
 def build_feature_library(windows: List[int]) -> List[str]:
     """返回 AlphaGen 前缀表达式串列表；其顺序即喂给 gplearn 的 X 列顺序 X0..Xn-1。"""
     feats: List[str] = []
-    for name in ("$open", "$close", "$high", "$low", "$volume", "$vwap"):
+    for name in ("$open", "$close", "$high", "$low", "$volume"):
         feats.append(name)
     for w in windows:
         feats.append(f"Ref($close,{w})")
@@ -53,7 +53,7 @@ def build_feature_library(windows: List[int]) -> List[str]:
 
 
 # 基础特征名 -> 数据列索引（SingleAssetData/PanelData 的 _features 顺序一致）
-_BASE_COL = {"$open": 0, "$close": 1, "$high": 2, "$low": 3, "$volume": 4, "$vwap": 5}
+_BASE_COL = {"$open": 0, "$close": 1, "$high": 2, "$low": 3, "$volume": 4}
 
 
 def _rolling_apply(a: np.ndarray, kind: str, w: int) -> np.ndarray:

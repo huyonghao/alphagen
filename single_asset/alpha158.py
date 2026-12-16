@@ -4,13 +4,13 @@ Alpha158 基线方法 —— 同时支持【单标的时序】与【横截面】
 背景
 ----
 Alpha158 是微软 Qlib 内置的经典手工因子集（见 qlib.contrib.data.loader.Alpha158DL），
-共 158 个价量因子：9 个 K 线形态 + 4 个价格 + 145 个滚动因子（29 类 × 5 个窗口）。
+共 157 个价量因子：9 个 K 线形态 + 3 个价格 + 145 个滚动因子（29 类 × 5 个窗口）。
 它常作为「传统因子 vs 自动挖掘因子」的对比基线。
 
 为什么不用 AlphaGen 表达式系统直接拼？
 --------------------------------------
 Alpha158 里有一批算子 AlphaGen 的表达式系统并不支持（Slope / Rsquare / Resi /
-Quantile / IdxMax / IdxMin 等），因此这里用 pandas/numpy 直接把 158 个因子值算好，
+Quantile / IdxMax / IdxMin 等），因此这里用 pandas/numpy 直接把 157 个因子值算好，
 再用 PrecomputedExpression（预计算表达式）包装成 Expression 接口，无缝接入本项目
 已有的 TimeSeriesAlphaCalculator + MseAlphaPool —— 评价、入池、去冗余、组合权重
 与 GP/LLM/RL 完全共用一套基础设施，保证对比公平。本模块现在作为 alpha158_lgbm
@@ -20,7 +20,7 @@ Quantile / IdxMax / IdxMin 等），因此这里用 pandas/numpy 直接把 158 �
 --------
 1) 单标的 (--mode single)：一条 OHLCV 时间序列，把每天当样本，算「因子_t 与未来 h 日收益_t」
    的时序 IC / RankIC，并把因子组合进因子池。数据 = CSV/Parquet（同 single_asset.data）。
-2) 横截面 (--mode cross)：long 格式面板数据（date,instrument,open,high,low,close,volume[,vwap]），
+2) 横截面 (--mode cross)：long 格式面板数据（date,instrument,open,high,low,close,volume），
    每天对全部标的算一次横截面 IC，再对时间平均。这是 Qlib Alpha158 的原始口径。
 
 运行示例
@@ -54,7 +54,7 @@ from single_asset.alpha158_official import (
     official_factor_names,
 )
 
-DEFAULT_FEATURES = list(FeatureType)  # OPEN, CLOSE, HIGH, LOW, VOLUME, VWAP
+DEFAULT_FEATURES = list(FeatureType)  # OPEN, CLOSE, HIGH, LOW, VOLUME, RETURN, TURNOVER_RATE, ADJ_CLOSE, TR
 
 
 # ===========================================================================
@@ -163,7 +163,7 @@ def compute_alpha158(df: pd.DataFrame, windows: Optional[List[int]] = None) -> D
     Parameters
     ----------
     df : DataFrame
-        index = 日期，列含 open/high/low/close/volume/vwap（大小写不敏感，vwap 可缺省）。
+        index = 日期，列含 open/high/low/close/volume（大小写不敏感）。
     windows : 滚动窗口列表，默认 [5,10,20,30,60]。
 
     Returns
@@ -179,12 +179,10 @@ def compute_alpha158(df: pd.DataFrame, windows: Optional[List[int]] = None) -> D
     missing = need - set(df.columns)
     if missing:
         raise ValueError(f"Alpha158 缺少必要列: {missing}")
-    if "vwap" not in df.columns:
-        df["vwap"] = (df["high"] + df["low"] + df["close"]) / 3.0
     df = df.sort_index()
 
-    op, cl, hi, lo, vo, vw = (df[c].astype(float) for c in
-                              ["open", "close", "high", "low", "volume", "vwap"])
+    op, cl, hi, lo, vo = (df[c].astype(float) for c in
+                          ["open", "close", "high", "low", "volume"])
     ws = windows or WINDOWS
     out: Dict[str, pd.Series] = {}
 
@@ -199,11 +197,10 @@ def compute_alpha158(df: pd.DataFrame, windows: Optional[List[int]] = None) -> D
     out["KSFT"] = (2 * cl - hi - lo) / op
     out["KSFT2"] = (2 * cl - hi - lo) / (hi - lo + EPS)
 
-    # ---- 2. 价格（4 个，windows=[0]）----
+    # ---- 2. 价格（3 个，windows=[0]）----
     out["OPEN0"] = op / cl
     out["HIGH0"] = hi / cl
     out["LOW0"] = lo / cl
-    out["VWAP0"] = vw / cl
 
     # ---- 3. 滚动因子（29 类 × N 窗口）----
     for d in ws:
@@ -263,7 +260,7 @@ def compute_alpha158(df: pd.DataFrame, windows: Optional[List[int]] = None) -> D
     expected = set(official_factor_names(ws))
     if set(out) != expected:
         raise RuntimeError(
-            "Alpha158 计算内核与 Qlib 官方公式定义不一致："
+            "Alpha158 计算内核与公式定义不一致："
             f"缺少 {sorted(expected - set(out))}，多出 {sorted(set(out) - expected)}"
         )
     return out

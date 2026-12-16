@@ -307,7 +307,7 @@ def market_fees(side: str, notional: float, market: str) -> Dict[str, float]:
 
 
 def convert_currency(
-    amount: float,
+    value: float,
     from_currency: str,
     to_currency: str,
     fx_rates: Optional[Dict[str, float]] = None,
@@ -315,13 +315,13 @@ def convert_currency(
     """按显式传入的汇率换算金额（fx_rates 以 to_currency 为基准；不设隐藏默认汇率）。"""
     src, dst = str(from_currency).upper(), str(to_currency).upper()
     if src == dst:
-        return float(amount)
+        return float(value)
     if not fx_rates:
         raise MarketError("跨币种换算需要显式提供 fx_rates")
     key = f"{src}_{dst}"
     if key not in fx_rates or fx_rates[key] <= 0:
         raise MarketError(f"缺少汇率 {key}")
-    return float(amount) * float(fx_rates[key])
+    return float(value) * float(fx_rates[key])
 
 
 def validate_market_frame(df: pd.DataFrame, market: str) -> Dict[str, Any]:

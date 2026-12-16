@@ -980,7 +980,7 @@ def data_generate(req: GenerateDataRequest):
     df = pd.DataFrame({
         "date": dates.strftime("%Y-%m-%d"),
         "open": open_, "high": high, "low": low,
-        "close": close, "volume": volume, "vwap": (high + low + close) / 3,
+        "close": close, "volume": volume,
     })
     name = write_dataset(df, Path(req.filename).name, req.fmt, data_dir=DATA_DIR)
     report = _validate_uploaded(df)

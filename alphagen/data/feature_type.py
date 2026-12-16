@@ -4,8 +4,8 @@
 项目已移除冒牌 qlib 依赖，数据底座改为 single_asset 的鸭子类型容器
 （SingleAssetData / PanelData）。本模块把主链路真正需要的两样东西独立出来：
 
-- FeatureType：11 个行情特征枚举。0..5 数值与原定义完全一致（OHLCV+VWAP，向后兼容），
-  6..9 为派生字段（成交额/收益率/换手率代理/复权价），10 为真实波幅 TR（无窗口派生，
+- FeatureType：9 个行情特征枚举。0..4 为 OHLCV 基础行情，5..7 为派生字段
+  （收益率/换手率代理/复权价），8 为真实波幅 TR（无窗口派生，
   供 Mean/Ema 等滚动算子组合出任意窗口 ATR），全部可由 OHLCV 派生，
   供表达式引擎、token、GP、Alpha158、Web 共用，是整个项目唯一的真相源。
 - StockData：一个 typing.Protocol，仅用于 expression.py 的函数签名类型注解。
@@ -26,10 +26,9 @@ import torch
 class FeatureType(IntEnum):
     """行情特征枚举。
 
-    0..5 数值与原 alphagen_qlib.stock_data.FeatureType 完全一致（保证历史表达式兼容），
-    6..9 为本轮新增的市场微观结构字段，均可从 OHLCV(+VWAP) 派生，缺列时自动回退：
+    0..4 为 OHLCV 基础行情，5..7 为派生字段，8 为点级真实波幅。
+    派生字段均可从 OHLCV 派生，缺列时自动回退：
 
-    - AMOUNT        : 成交额 close×volume（CSV 有 amount/turnover 列时优先用真实值）
     - RETURN        : 日收益率 close[t]/close[t-1]-1（首日 0）
     - TURNOVER_RATE : 换手率；有 turnover_rate 列用真实值，否则量比 volume/MA(volume,20)
     - ADJ_CLOSE     : 复权收盘价；有 adj_close 列用真实值，否则回退 close
@@ -43,12 +42,10 @@ class FeatureType(IntEnum):
     HIGH = 2
     LOW = 3
     VOLUME = 4
-    VWAP = 5
-    AMOUNT = 6
-    RETURN = 7
-    TURNOVER_RATE = 8
-    ADJ_CLOSE = 9
-    TR = 10
+    RETURN = 5
+    TURNOVER_RATE = 6
+    ADJ_CLOSE = 7
+    TR = 8
 
 
 @runtime_checkable

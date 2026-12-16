@@ -946,3 +946,12 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **接口与模型**：`FuyaoFetchRequest` 新增 `asset_type/mode/batch/session/trade_date`，`start/end` 支持留空语义；`data_fuyao_fetch` 按模式路由、统一存储配额与原子写盘，响应补齐 `asset_type/mode/batch/thscodes/session/trade_date` 等字段；`FuyaoSearchRequest` 新增 `exchange/asset_type` 并校验枚举。
 - **前端**：`catalog.py` 的 `FUYAO_FETCH_PARAMS`/`FUYAO_SEARCH_PARAMS` 全量声明新参数（含 `showWhen` 条件显示）；`FuyaoCard` 支持布尔开关、条件显示、检索过滤动态渲染、拉取结果摘要与完整 JSON 输出；`api.ts` 兼容旧 `fuyaoSearch` 数值参数并传递过滤条件。
 - **测试**：新增 `tests/test_fuyao_markets.py` 22 项覆盖各端点路由/参数/字段映射/边界与端点落盘；契约测试新增行情参数全覆盖断言；前端新增 3 项（条件显示、检索过滤、结果完整输出），后端 457 项、前端 102 项全通过。
+
+
+### 18.15 移除 amount / vwap 字段与相关派生能力
+
+- **特征与数据层**：`FeatureType` 移除 `VWAP` 与 `AMOUNT` 并重排为 9 个通道（`OPEN/CLOSE/HIGH/LOW/VOLUME` + `RETURN/TURNOVER_RATE/ADJ_CLOSE/TR`）；`single_asset/data.py`、`panel_data.py` 移除列别名、派生逻辑与张量映射；`corporate_actions.py` 价格列移除 `vwap`。
+- **Alpha158**：移除依赖 `$vwap` 的 `VWAP0` 因子，保留 9 K 线 + 3 价格 + 145 滚动共 157 个因子（计算内核与表达式定义同步收敛）。
+- **fuyao / 数据生成**：K 线、快照、分时映射不再输出 `amount`/`vwap`，统一为 OHLCV（期货/期权保留 `open_interest`）；示例数据 `demo_ohlcv.csv` 与 `/api/data/generate` 同步去掉 `vwap` 列。
+- **前端与目录**：`catalog.py` 移除 `$vwap`/`$amount` 特征项，Alpha158 预设与基线描述同步为 157；前端测试夹具同步。
+- **测试**：更新特征枚举/通道数、Alpha158 因子数、fuyao 字段映射与 GP 特征索引断言，后端 457 项、前端 102 项全通过。

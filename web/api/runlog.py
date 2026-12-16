@@ -53,7 +53,7 @@ def _stat(arr) -> Optional[Dict[str, float]]:
     }
 
 
-def _amount(x: Any, nd: int = 6) -> Optional[float]:
+def _round_num(x: Any, nd: int = 6) -> Optional[float]:
     try:
         return round(float(x), nd)
     except (TypeError, ValueError):
@@ -75,12 +75,12 @@ def make_trace(*, expression: str, n_days: int, signal: Any, pos: Any,
         "signal": _stat(signal),
         "position": _stat(pos),
         "turnover": {
-            "mean": _amount(np.mean(turnover)),
-            "sum": _amount(np.sum(turnover)),
+            "mean": _round_num(np.mean(turnover)),
+            "sum": _round_num(np.sum(turnover)),
         },
-        "cost": {"mean": _amount(np.mean(cost), 8),
-                 "sum": _amount(np.sum(cost), 6)},
+        "cost": {"mean": _round_num(np.mean(cost), 8),
+                 "sum": _round_num(np.sum(cost), 6)},
         "strategy_return": _stat(strat_ret),
-        "metrics": {k: _amount(v) for k, v in metrics.items()},
+        "metrics": {k: _round_num(v) for k, v in metrics.items()},
         "events": events,
     }
