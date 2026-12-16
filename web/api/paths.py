@@ -24,6 +24,7 @@ KNOWLEDGE_PATH = OUT_DIR / "knowledge_base.json"
 QUEUE_DIR = OUT_DIR / "queue"
 MARKET_RULES_PATH = OUT_DIR / "market_rules.json"
 FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+GUIDE_PATH = REPO_ROOT / "docs" / "AlphaGen新手完全指南.html"  # 说明书（帮助弹窗链接指向）
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 单文件上传上限 50MB，防 OOM
 

@@ -7,6 +7,8 @@
 代码源自 [Generating Synergistic Formulaic Alpha Collections via RL](https://dl.acm.org/doi/10.1145/3580305.3599831)（KDD 2023）与 [HARLA](https://doi.org/10.1007/S11704-025-41061-5)。
 上游：<https://github.com/ICT-FinD-Lab/alphagen> · 本 fork：<https://github.com/huyonghao/alphagen>
 
+> **新手说明书：[AlphaGen 新手完全指南](docs/AlphaGen新手完全指南.html)** —— 覆盖全部 9 个页面的每个控件「显示什么、怎么用、什么原理」；看板右上角 **?** 帮助弹窗底部可直接打开。
+>
 > 详细改造记录、性能实测与完整 API/参数说明见 [ARCHIVE.md](ARCHIVE.md)。
 
 ## 快速开始

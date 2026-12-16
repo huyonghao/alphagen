@@ -30,7 +30,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # 路径、请求模型与训练任务运行时统一由独立模块维护；main 只保留路由与服务编排。
 from web.api.paths import (
     DATA_DIR, DEMO_DIR, MAX_UPLOAD_BYTES, OUT_DIR, TASKS_DIR,
-    KNOWLEDGE_PATH, QUEUE_DIR, MARKET_RULES_PATH, FRONTEND_DIST,
+    KNOWLEDGE_PATH, QUEUE_DIR, MARKET_RULES_PATH, FRONTEND_DIST, GUIDE_PATH,
     REPO_ROOT, is_valid_data_filename, resolve_data_path, save_frame, write_dataset,
 )
 from web.api.catalog import CATALOG
@@ -2338,6 +2338,15 @@ def queue_cancel(job_id: str):
 # ===========================================================================
 # 8. 静态托管前端（构建后）
 # ===========================================================================
+@app.get("/guide", include_in_schema=False)
+def serve_guide():
+    """新手完全指南（说明书）——自包含单文件 HTML，帮助弹窗链接指向此处。"""
+    from fastapi.responses import HTMLResponse
+    if not GUIDE_PATH.exists():
+        raise HTTPException(404, "说明书文件不存在，请检查 docs/AlphaGen新手完全指南.html")
+    return HTMLResponse(GUIDE_PATH.read_text(encoding="utf-8"))
+
+
 if FRONTEND_DIST.exists():
     from fastapi.staticfiles import StaticFiles
     from fastapi.responses import FileResponse

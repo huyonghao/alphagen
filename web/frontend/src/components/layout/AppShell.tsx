@@ -371,6 +371,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <p className="pt-2 text-[11px] leading-relaxed text-muted-foreground">
               侧边栏按「数据 → 配置 → 挖掘 → 产出 → 评估 → 回测 → 对比」闭环排列；右上角铃铛可查看训练任务动态。
             </p>
+            <a
+              href={`/guide${new URLSearchParams(window.location.search).get("sharecode") ? `?sharecode=${encodeURIComponent(new URLSearchParams(window.location.search).get("sharecode")!)}` : ""}`}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 flex items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
+            >
+              <span className="flex items-center gap-2"><CircleHelp className="h-4 w-4" /> 打开《新手完全指南》说明书</span>
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <p className="pt-1 text-[10px] leading-relaxed text-muted-foreground">
+              说明书覆盖全部 9 个页面的每个控件、用途与原理；在新标签页打开，不影响当前操作。
+            </p>
           </div>
         </DialogContent>
       </Dialog>

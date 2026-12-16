@@ -51,17 +51,17 @@
 <div class="wrap">
 
   <h1>AlphaGen 新手完全指南</h1>
-  <div class="sub">面向零基础读者 · 从「这是什么」到「代码怎么跑」再到「我怎么改」· 配套全链路流程图与逐行代码解释 · 2026-12-14</div>
+  <div class="sub">面向零基础读者 · 从「这是什么」到「Web 看板每个按钮怎么用、为什么这么设计」再到「代码怎么改」· 含逐页说明书、全链路流程图与代码级原理 · 更新 2026-12-16</div>
 
   <div class="lead">
     这份指南的目标只有一个：<b>让完全没接触过本项目的人，也能从头到尾读懂它、跑起来、并动手改。</b>不假设你懂强化学习、量化或 Qlib。我们会先用大白话讲清「这个项目到底在干什么」，再给你一张全链路地图，然后一层一层钻进代码，最后告诉你怎么运行、怎么扩展。
   </div>
 
   <div class="stat">
-    <div><b>5</b><span>种因子挖掘方法</span></div>
-    <div><b>6</b><span>个核心代码层</span></div>
+    <div><b>3+2</b><span>方法（3 挖掘 + 2 基线）</span></div>
+    <div><b>9</b><span>个 Web 看板页面</span></div>
+    <div><b>44</b><span>个算子 · 11 个特征</span></div>
     <div><b>1</b><span>条统一评价链路</span></div>
-    <div><b>~4500</b><span>行核心 Python</span></div>
   </div>
 
   <div class="toc">
@@ -73,11 +73,21 @@
       <li><a href="#s4">地基②：表达式层——因子的「编程语言」</a></li>
       <li><a href="#s5">地基③：评价层——什么叫「好因子」</a></li>
       <li><a href="#s6">地基④：因子池——把好因子装起来</a></li>
-      <li><a href="#s7">五种挖掘方法：怎么「找」因子</a></li>
+      <li><a href="#s7">五种方法：3 挖掘 + 2 基线</a></li>
       <li><a href="#s8">强化学习路径：让 AI 自己拼因子</a></li>
-      <li><a href="#s9">Web 看板：前端怎么点、后端怎么跑</a></li>
-      <li><a href="#s10">动手：运行、调试、扩展</a></li>
-      <li><a href="#s11">术语小抄 & 常见坑</a></li>
+      <li><a href="#s9">Web 看板总览：框架、交互与真相源</a></li>
+      <li><a href="#s10">说明书① 总览页</a></li>
+      <li><a href="#s11">说明书② 数据管理页</a></li>
+      <li><a href="#s12">说明书③ 因子挖掘页</a></li>
+      <li><a href="#s13">说明书④ 表达式实验室</a></li>
+      <li><a href="#s14">说明书⑤ 因子池页</a></li>
+      <li><a href="#s15">说明书⑥ 策略回测页</a></li>
+      <li><a href="#s16">说明书⑦ 方法对比页</a></li>
+      <li><a href="#s17">说明书⑧ 全局配置页</a></li>
+      <li><a href="#s18">说明书⑨ 研究与稳健性页</a></li>
+      <li><a href="#s19">数据真实性铁律（最高优先级）</a></li>
+      <li><a href="#s20">动手：运行、调试、扩展</a></li>
+      <li><a href="#s21">术语小抄 &amp; 常见坑</a></li>
     </ol>
   </div>
 
@@ -92,7 +102,7 @@
     <thead><tr><th style="width:100px">术语</th><th>大白话</th><th>本项目里的样子</th></tr></thead>
     <tbody>
       <tr><td><b>因子 / Alpha</b></td><td>一个能从行情里算出「信号」的数学公式。信号值高，暗示未来可能涨。</td><td>一棵表达式树，如 <code>Sub(Div(Ref($close,20),$close),1)</code>（20日动量）</td></tr>
-      <tr><td><b>挖掘</b></td><td>让程序自动试探成千上万个公式，挑出预测能力强的。</td><td>GP / DSO / LLM / HARLA / RL 五种「试探策略」</td></tr>
+      <tr><td><b>挖掘</b></td><td>让程序自动试探成千上万个公式，挑出预测能力强的。</td><td>RL / GP / LLM 三种挖掘策略（另有 2 种对照基线）</td></tr>
       <tr><td><b>IC</b></td><td>信息系数，衡量「因子信号」和「未来真实收益」的相关程度。越接近 1 或 -1 越好，接近 0 没用。</td><td><code>ts_pearsonr</code> / <code>ts_spearmanr</code></td></tr>
     </tbody>
   </table>
@@ -169,12 +179,12 @@
 
     <!-- 搜索循环 -->
     <rect x="62" y="286" width="960" height="140" rx="10" fill="#fef3c7" stroke="#d97706" stroke-width="1.5"/>
-    <text x="82" y="312" font-size="14" font-weight="700" fill="#b45309">⑤ 搜索循环：5 种方法只负责「怎么生成候选表达式」，评价/入池完全共用上面三层</text>
+    <text x="82" y="312" font-size="14" font-weight="700" fill="#b45309">⑤ 方法层：3 挖掘方法负责生成候选表达式；2 基线只算对照；评价/入池共用上面三层</text>
     <g font-size="12">
       <rect x="82" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#f59e0b"/><text x="168" y="352" text-anchor="middle" font-weight="700" fill="#92400e">GP 遗传规划</text><text x="168" y="372" text-anchor="middle" font-size="10.5" fill="#475569">种群+锦标赛+交叉变异</text><text x="168" y="390" text-anchor="middle" font-size="10.5" fill="#475569">run_gp()</text>
-      <rect x="270" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#f59e0b"/><text x="356" y="352" text-anchor="middle" font-weight="700" fill="#92400e">DSO 符号回归</text><text x="356" y="372" text-anchor="middle" font-size="10.5" fill="#475569">优先队列贪心束搜索</text><text x="356" y="390" text-anchor="middle" font-size="10.5" fill="#475569">run_dso()</text>
+      <rect x="270" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#64748b"/><text x="356" y="352" text-anchor="middle" font-weight="700" fill="#475569">Alpha158+LGBM ★基线</text><text x="356" y="372" text-anchor="middle" font-size="10.5" fill="#475569">158 手工因子喂 LightGBM</text><text x="356" y="390" text-anchor="middle" font-size="10.5" fill="#475569">alpha158_lgbm.py</text>
       <rect x="458" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#f59e0b"/><text x="544" y="352" text-anchor="middle" font-weight="700" fill="#92400e">LLM 迭代</text><text x="544" y="372" text-anchor="middle" font-size="10.5" fill="#475569">API 或内置启发式提案</text><text x="544" y="390" text-anchor="middle" font-size="10.5" fill="#475569">run_llm()</text>
-      <rect x="646" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#f59e0b"/><text x="732" y="352" text-anchor="middle" font-weight="700" fill="#92400e">HARLA</text><text x="732" y="372" text-anchor="middle" font-size="10.5" fill="#475569">随机探索+周期改因子</text><text x="732" y="390" text-anchor="middle" font-size="10.5" fill="#475569">run_harla()</text>
+      <rect x="646" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#64748b"/><text x="732" y="352" text-anchor="middle" font-weight="700" fill="#475569">Naive 买入持有 ★基线</text><text x="732" y="372" text-anchor="middle" font-size="10.5" fill="#475569">OOS 起点买入后不动</text><text x="732" y="390" text-anchor="middle" font-size="10.5" fill="#475569">naive_baseline.py</text>
       <rect x="834" y="328" width="172" height="80" rx="8" fill="#fff" stroke="#2563eb" stroke-width="2"/><text x="920" y="352" text-anchor="middle" font-weight="700" fill="#1e40af">RL 强化学习</text><text x="920" y="372" text-anchor="middle" font-size="10.5" fill="#475569">MaskablePPO 逐token拼</text><text x="920" y="390" text-anchor="middle" font-size="10.5" fill="#475569">single_asset/train.py</text>
     </g>
     <!-- 循环箭头：候选 -> 评价 -> 池 -> 反馈 -->
@@ -202,7 +212,7 @@
   </div>
 
   <div class="info">
-    <b>读图提示：</b>别被 5 种方法吓到。它们的<b>骨架完全一样</b>——都在同一个 <code>SharedContext</code> 里跑，都调用同一个 <code>evaluate()</code> 去打分入池。真正的差别只有一件事：<b>「下一个候选表达式从哪来」</b>。GP 靠进化、DSO 靠贪心扩展、LLM 靠大模型提、HARLA 靠随机探索+改写、RL 靠神经网络一个 token 一个 token 地拼。理解这一点，就理解了整个项目的 80%。
+    <b>读图提示：</b>别被 5 种方法吓到。它们的<b>骨架完全一样</b>——都在同一个 <code>SharedContext</code> 里跑，都调用同一个 <code>evaluate()</code> 去打分入池。真正的差别只有一件事：<b>「下一个候选表达式从哪来」</b>。GP 靠进化、LLM 靠大模型提、RL 靠神经网络一个 token 一个 token 地拼；两条基线不搜新因子，只算对照。理解这一点，就理解了整个项目的 80%。
   </div>
 
   <h2 id="s3"><span class="n">3</span>地基①：数据层——把行情变成张量</h2>
@@ -369,11 +379,11 @@ target = Ref(close, -<span class="s">target_horizon</span>) / close - <span clas
     <b>因子池的产出就是最终答案：</b><code>to_json_dict()</code> 导出「表达式字符串 + 权重」列表，存到 <code>out/single_asset/*_pool.json</code>。比如「最终信号 = 0.5×因子A + 0.3×因子B − 0.2×因子C」。这就是挖掘的完整结果。
   </div>
 
-  <h2 id="s7"><span class="n">7</span>五种挖掘方法：怎么「找」因子</h2>
-  <p class="sub">代码位置：<span class="path">single_asset/engine.py</span>（SharedContext）、<span class="path">all_methods.py</span>（4 种方法）、<span class="path">train.py</span>（RL）</p>
+  <h2 id="s7"><span class="n">7</span>五种方法：3 挖掘 + 2 基线怎么「找」因子</h2>
+  <p class="sub">代码位置：<span class="path">single_asset/engine.py</span>（SharedContext）、<span class="path">all_methods.py</span>（GP/LLM）、<span class="path">train.py</span>（RL）、<span class="path">alpha158_lgbm.py</span> 与 <span class="path">naive_baseline.py</span>（基线）</p>
 
   <div class="lead">
-    前面四层是「基础设施」，这一层是「策略」。5 种方法共用同一套基础设施，唯一的区别是<b>如何产生下一个候选表达式</b>。它们都汇聚到同一个入口打分入池。
+    前面四层是「基础设施」，这一层是「策略」。5 种方法明确分两类：<b>挖掘方法</b>（RL/GP/LLM）自动产出新表达式，唯一区别是<b>如何产生下一个候选</b>；<b>基线方法</b>（Alpha158+LGBM/Naive）不挖新因子，只提供对照。挖掘方法共用同一套评价/入池入口。
   </div>
 
   <h3>7.1 统一的装配台：SharedContext</h3>
@@ -394,39 +404,45 @@ ctx.single_ic(expr)  <span class="c"># 只看单因子 IC（用于候选排序�
 ctx.result(method)   <span class="c"># 输出最终结果字典</span></pre>
 
   <h3>7.2 随机表达式生成器：候选从哪来的地基</h3>
-  <p><code>random_expression()</code>（engine.py 180-209 行）递归地随机长出一棵合法表达式树：叶子是特征（80%）或常数（20%），中间节点按概率选一元/二元/滚动/双目滚动算子。还有 <code>mutate_expression</code>（变异）和 <code>crossover_expression</code>（交叉）两个辅助函数——它们不改原树，而是用算子「包裹」或「组合」出新的树，GP 和 DSO 都靠它们产生新候选。</p>
+  <p><code>random_expression()</code>（engine.py 180-209 行）递归地随机长出一棵合法表达式树：叶子是特征（80%）或常数（20%），中间节点按概率选一元/二元/滚动/双目滚动算子。还有 <code>mutate_expression</code>（变异）和 <code>crossover_expression</code>（交叉）两个辅助函数——它们不改原树，而是用算子「包裹」或「组合」出新的树，GP 与 LLM 的启发式提案器都靠它们产生新候选。</p>
 
-  <h3>7.3 四种方法逐个讲（都在 all_methods.py）</h3>
+  <h3>7.3 五种方法逐个讲</h3>
   <table>
-    <thead><tr><th style="width:74px">方法</th><th>核心思路</th><th>关键代码</th><th>适合场景</th></tr></thead>
+    <thead><tr><th style="width:96px">方法</th><th>类别</th><th>核心思路</th><th>适合场景</th></tr></thead>
     <tbody>
       <tr>
+        <td><span class="tag t-blue">RL</span></td>
+        <td>挖掘</td>
+        <td>强化学习（MaskablePPO）逐 token 拼表达式，动作屏蔽保证合法，按因子池组合 IC 给奖励，支持「换脑子」（LSTM/Transformer/Decoder）。</td>
+        <td>端到端、可发现互补因子；需大量训练步数</td>
+      </tr>
+      <tr>
         <td><span class="tag t-amber">GP</span></td>
-        <td>遗传规划：先造一个种群（一堆随机表达式），按 IC 绝对值当适应度，用<b>锦标赛选择</b>挑优秀的，做交叉/变异生成下一代，精英保留。</td>
-        <td><code>run_gp</code> 35-73 行</td>
-        <td>实现简单、可并行；易早熟</td>
+        <td>挖掘</td>
+        <td>官方 gplearn SymbolicRegressor：预计算时序特征列 → 进化（pearson=IC / spearman=RankIC）→ 表达式树翻译回 AlphaGen 因子入池。</td>
+        <td>官方实现、无需自研循环；窗口预计算固定</td>
       </tr>
       <tr>
-        <td><span class="tag t-amber">DSO</span></td>
-        <td>深度符号回归（简化版）：维护一个优先队列（beam），从简单表达式出发，每步从 beam 里挑父代做变异扩展，按 IC 排序保留最好的 32 个；<code>epsilon</code> 概率引入全新随机表达式防止陷在局部。</td>
-        <td><code>run_dso</code> 79-111 行</td>
-        <td>逐步贪心构建，比 GP 更聚焦</td>
+        <td><span class="tag t-cyan">LLM</span></td>
+        <td>挖掘</td>
+        <td>配了 API key 就调 OpenAI 兼容接口让大模型提表达式；没配 key 用内置启发式（解析池内好因子做定向变异），无需外网。</td>
+        <td>引入先验知识；真实 API 慢</td>
       </tr>
       <tr>
-        <td><span class="tag t-amber">LLM</span></td>
-        <td>纯大模型迭代：配了 API key 就调 OpenAI 兼容接口，让大模型「提」一个表达式；没配 key 就用内置启发式（把池内好因子解析出来做定向变异）。</td>
-        <td><code>run_llm</code> 165-189 行</td>
-        <td>引入先验知识；慢、依赖 API</td>
+        <td><span class="tag t-violet">Alpha158+LGBM</span></td>
+        <td>★基线</td>
+        <td>158 个手工价量因子作特征训练 LightGBM 预测未来收益，样本外 IC 与挖掘方法同口径，是「要超越的强对手」。</td>
+        <td>监督学习对照；固定因子集、非符号挖掘</td>
       </tr>
       <tr>
-        <td><span class="tag t-amber">HARLA</span></td>
-        <td>RL 风格探索 + 周期性改写：每步随机造一个表达式试，每隔 N 步把池内好因子拿来批量改写注入（模拟原论文 RL+LLM 交替）。</td>
-        <td><code>run_harla</code> 195-211 行</td>
-        <td>轻量，不需要真神经网络</td>
+        <td><span class="tag t-green">Naive 买入持有</span></td>
+        <td>★基线</td>
+        <td>样本外起点买入后一直不动，不预测不调仓。恒定信号 IC 恒为 0，用收益/夏普/回撤衡量「不折腾」的下限。</td>
+        <td>零参数对照；无预测能力，不能拿 IC 比</td>
       </tr>
     </tbody>
   </table>
-  <p>这四种方法都是命令行入口 <code>python -m single_asset.all_methods --method gp|dso|llm|harla --data xxx.csv --steps 2000</code>。<code>main()</code>（all_methods.py 247-294 行）负责解析参数、装配 SharedContext、分派到对应 run 函数、保存因子池 JSON、打印一行 <code>[RESULT_JSON]</code>（Web 后端就靠解析这行拿结果）。</p>
+  <p>三种挖掘方法（GP/LLM）命令行入口 <code>python -m single_asset.all_methods --method gp|llm --data xxx.csv --steps 2000</code>，RL 走 <code>python -m single_asset.train ...</code>，两条基线分别是 <code>python -m single_asset.alpha158_lgbm</code> 与 <code>python -m single_asset.naive_baseline</code>。<code>main()</code> 负责解析参数、装配 SharedContext、分派到对应实现、保存因子池 JSON、打印一行 <code>[RESULT_JSON]</code>（Web 后端就靠解析这行拿结果）。本报告「方法对比」页正是聚合这些真实产物做横向比较。</p>
 
   <h2 id="s8"><span class="n">8</span>强化学习路径：让 AI 自己拼因子</h2>
   <p class="sub">代码位置：<span class="path">single_asset/train.py</span>、<span class="path">alphagen/rl/env/</span>、<span class="path">alphagen/data/tokens.py</span>、<span class="path">tree.py</span>、<span class="path">alphagen/rl/policy.py</span></p>
@@ -482,169 +498,367 @@ ctx.result(method)   <span class="c"># 输出最终结果字典</span></pre>
   <div class="step"><b>④</b> <code>build_features_extractor()</code> 选网络 → 组装 <code>MaskablePPO</code>。</div>
   <div class="step"><b>⑤</b> <code>model.learn(total_timesteps=steps, callback=EvalCallback)</code>：回调每个 rollout 结束在样本外集评估 IC、保存 checkpoint 和因子池 JSON。</div>
 
-  <h2 id="s9"><span class="n">9</span>Web 看板：前端怎么点、后端怎么跑</h2>
-  <p class="sub">代码位置：<span class="path">web/api/main.py</span>（896 行）、<span class="path">catalog.py</span>、<span class="path">config_store.py</span>、<span class="path">web/frontend/src/</span></p>
+  <h2 id="s9"><span class="n">9</span>Web 看板总览：框架、交互与真相源</h2>
+  <p class="sub">代码位置：<span class="path">web/frontend/src/</span>（React 19 + Vite + TypeScript + Tailwind + shadcn/ui + Recharts）、<span class="path">web/api/main.py</span>、<span class="path">catalog.py</span>、<span class="path">config_store.py</span></p>
 
   <div class="lead">
-    Web 层本质上是内核的一个「遥控器 + 显示器」。它<b>不重新实现算法</b>，而是：把你在页面上填的参数拼成命令行 → 起一个子进程跑内核 → 实时读日志显示进度 → 把结果画成图表。
+    从第 9 章开始，我们把视角切到<b>你每天真正点来点去的 Web 看板</b>。前面 8 章讲内核原理，这一章起是<b>逐页说明书</b>：每个页面「显示什么、怎么用、背后什么原理」都会讲清楚。先记住一句话：<b>Web 层不重新实现算法，它是内核的「遥控器 + 显示器」</b>——把你在页面上填的参数拼成命令行 → 起子进程跑内核 → 实时读日志显示进度 → 把真实结果画成图表。
   </div>
 
-  <h3>9.1 后端：FastAPI 的 17 个接口</h3>
-  <p><span class="path">web/api/main.py</span> 提供了一组 REST 接口，按功能分：</p>
+  <h3>9.1 侧边栏：9 个页面与「挖掘闭环」</h3>
+  <p>左侧导航按一条工作流闭环排列，数字就是执行顺序；顶部「工作台」放总览与研究两个常驻入口：</p>
+  <table>
+    <thead><tr><th style="width:170px">分组</th><th>页面（顺序）</th><th>一句话作用</th></tr></thead>
+    <tbody>
+      <tr><td><b>工作台 · 入口</b></td><td>总览 /</td><td>全局状态与近期活动</td></tr>
+      <tr><td rowspan="2"><b>工作台 · 入口</b></td><td>研究与稳健性 /research</td><td>PBO/DSR、撮合冲击标定、知识库、数据治理、异步队列</td></tr>
+      <tr><td>（同上，常驻，不属于闭环序号）</td><td>—</td></tr>
+      <tr><td rowspan="8"><b>挖掘闭环</b><br>数据→配置→挖掘→评估→验证 ↺</td><td>① 数据管理 /data</td><td>准备数据：上传 / 生成 / 预览 OHLCV</td></tr>
+      <tr><td>② 全局配置 /settings</td><td>设定参数：算子、常数、环境与依赖</td></tr>
+      <tr><td>③ 因子挖掘 /mining</td><td>启动训练：选方法、配超参、看实时日志</td></tr>
+      <tr><td>④ 因子池 /pool</td><td>查看产出：因子、权重与 IC 表现</td></tr>
+      <tr><td>⑤ 表达式实验室 /expression</td><td>评估因子：写 / 校验 / 实时 IC 分析</td></tr>
+      <tr><td>⑥ 策略回测 /backtest</td><td>验证有效性：用因子跑策略回测</td></tr>
+      <tr><td>⑦ 方法对比 /compare</td><td>横向对比方法的真实表现</td></tr>
+      <tr><td>（总览/研究为入口页，不占 ①–⑦ 序号）</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <div class="tip"><b>怎么用：</b>点侧边栏任意项跳转；左上角箭头按钮可<b>收起/展开</b>侧边栏（状态存 localStorage，下次打开保持）；窄屏（手机）侧边栏变抽屉，点顶部菜单图标打开、Esc 或点遮罩关闭。每项右侧的圆形数字就是上面表格里的执行顺序。底部是用户卡片（fork 仓库链接）。</div>
+
+  <h3>9.2 顶部工具栏：命令面板、任务铃铛、帮助</h3>
+  <table>
+    <thead><tr><th style="width:150px">元素</th><th>怎么用</th><th>干嘛的 / 原理</th></tr></thead>
+    <tbody>
+      <tr><td><b>页面标题栏</b></td><td>显示当前页标题与副标题</td><td>随路由变化；副标题提示本页在闭环中的阶段</td></tr>
+      <tr><td><b>搜索框 / 命令面板</b></td><td>点它或按 <span class="kbd">⌘K</span>/<span class="kbd">Ctrl+K</span></td><td>搜页面、算子、字段、示例表达式；<span class="kbd">↑↓</span> 选择、<span class="kbd">Enter</span> 确认、<span class="kbd">Esc</span> 关闭。选算子/字段会跳到表达式页并自动插入光标处；选示例会直接载入</td></tr>
+      <tr><td><b>「3 挖掘 + 2 基线 · 双口径」徽章</b></td><td>只读展示</td><td>一眼确认当前方法体系与双口径能力</td></tr>
+      <tr><td><b>任务铃铛</b></td><td>点开看最近 6 条任务，点「前往任务监控」跳挖掘页</td><td>每 30 秒拉取任务列表；有运行中/失败任务时铃铛出现动画红点提醒；页面隐藏时暂停轮询省流量</td></tr>
+      <tr><td><b>帮助按钮 (?)</b></td><td>点开「快捷键与操作提示」</td><td>列出全部快捷键与操作习惯，是内置的小抄</td></tr>
+    </tbody>
+  </table>
+  <div class="analogy"><b>设计意图：</b>把手不离键盘的快捷操作（命令面板、快捷键）、后台任务感知（铃铛）和页面级说明（帮助）都放在全局层，这样任何页面都能用同一套方式操作，不用每页重复造轮子。</div>
+
+  <h3>9.3 全站通用的交互约定</h3>
+  <table>
+    <thead><tr><th style="width:160px">机制</th><th>你会看到 / 怎么用</th><th>背后原理</th></tr></thead>
+    <tbody>
+      <tr><td><b>Toast 轻提示</b></td><td>右上角弹出的绿/红/蓝小卡片（成功/失败/信息）；错误停留 6 秒，其余约 3.8 秒</td><td>全局单例提示，任何操作的结果都即时反馈，不用盯着页面找状态</td></tr>
+      <tr><td><b>二次确认弹窗</b></td><td>停止训练、删除知识库条目、重置配置/市场规则等危险操作，会先弹「确认/取消」</td><td>防止误点造成不可逆损失；普通操作不打扰</td></tr>
+      <tr><td><b>错误边界</b></td><td>某页崩溃时显示可重试的错误卡片而非白屏</td><td>单页异常不影响整站</td></tr>
+      <tr><td><b>表单草稿持久化</b></td><td>挖掘参数、表达式、回测配置、研究标签页切换后仍保留</td><td>存 localStorage，刷新/切页不丢工作日内容</td></tr>
+      <tr><td><b>快捷键</b></td><td><span class="kbd">⌘K</span> 命令面板；<span class="kbd">⌘/Ctrl+Enter</span> 表达式页运行评估、回测页跑回测；<span class="kbd">⌘/Ctrl+S</span> 设置页保存；<span class="kbd">Esc</span> 关弹窗</td><td>高频操作脱离鼠标</td></tr>
+      <tr><td><b>完整 JSON 兜底</b></td><td>几乎每个结果卡片下都有「展开 JSON」</td><td>看板展示的是摘要，关键结果同时提供后端返回的全部字段，保证「后端产出前端一定看得到」（项目设计铁律）</td></tr>
+      <tr><td><b>隐藏页暂停轮询</b></td><td>切到别的标签页时，后台轮询自动暂停，切回再补刷</td><td>多标签挂机时减少空请求</td></tr>
+      <tr><td><b>API 超时与错误解析</b></td><td>普通请求 30 秒、重计算 60 秒、上传 120 秒；超时/非 JSON 响应给可读错误</td><td>统一封装，避免「转圈到天荒地老」</td></tr>
+    </tbody>
+  </table>
+
+  <h3>9.4 catalog：为什么参数能「自动出现」在页面上</h3>
+  <p>这是全站最重要的设计。<code>catalog.py</code> 用一份结构化字典描述后端<b>全部可调选项</b>：每个方法有那些参数（key / 标签 / 类型 / 默认值 / 范围 / 说明），以及算子、字段、示例、市场规则、各类研究参数。前端读到它后<b>动态渲染表单</b>，所以新增一个参数只改 catalog 一处，前后端同步——这就是「后端所有参数和变量都在前端展示与维护」这条设计铁律的落地方式，由契约测试守护。</p>
+  <pre>{<span class="s">"key"</span>: <span class="s">"mutual_ic_thres"</span>, <span class="s">"label"</span>: <span class="s">"去冗余IC阈值"</span>,
+ <span class="s">"type"</span>: <span class="s">"float"</span>, <span class="s">"default"</span>: <span class="s">0.7</span>, <span class="s">"min"</span>: <span class="s">0</span>, <span class="s">"max"</span>: <span class="s">1</span>, <span class="s">"step"</span>: <span class="s">0.05</span>,
+ <span class="s">"desc"</span>: <span class="s">"与池内因子IC相关性超过此值则视为冗余"</span>}
+<span class="c"># 前端 ParamControl 读到后自动渲染成一个带说明的滑块/输入框</span>
+<span class="c"># showWhen:{"mode":["cross"]} 表示仅在「横截面」模式下才显示该控件</span></pre>
+  <p>配置的持久化链路：<code>/api/config</code> 保存 → <code>out/runtime_config.json</code>（原子写）→ <code>apply_to_env()</code> 注入 <code>AG_*</code> 环境变量 → <code>config.py</code> 读取。你在「全局配置」页改的值，就是这样真实传到训练子进程的。部署级的 <code>ALPHAGEN_*</code> 环境变量可显式覆盖前端值。</p>
+
+  <h3>9.5 后端 API 一览（驱动上面所有页面）</h3>
   <table>
     <thead><tr><th>类别</th><th>接口</th><th>作用</th></tr></thead>
     <tbody>
-      <tr><td>元数据</td><td><code>/api/catalog</code>, <code>/api/system/status</code></td><td>返回方法清单、参数定义、依赖安装状态</td></tr>
-      <tr><td>配置</td><td><code>/api/config</code> (GET/POST/reset)</td><td>读写全局配置，保存到 runtime_config.json</td></tr>
-      <tr><td>数据</td><td><code>/api/data/list|upload|generate|preview</code></td><td>列出/上传/生成/预览数据</td></tr>
-      <tr><td>表达式</td><td><code>/api/expression/parse|evaluate</code></td><td>校验表达式合法性、单因子求值</td></tr>
-      <tr><td>训练</td><td><code>/api/train/start|list|status|stop</code></td><td>启动/列出/查进度/停止训练任务</td></tr>
-      <tr><td>结果</td><td><code>/api/pool/list|detail</code>, <code>/api/methods/compare</code></td><td>查看因子池、方法对比</td></tr>
-      <tr><td>回测</td><td><code>/api/backtest/run</code></td><td>单标的简化择时回测</td></tr>
+      <tr><td>元数据</td><td><code>/api/catalog</code>、<code>/api/health</code>、<code>/api/system/status</code></td><td>能力目录、健康检查、依赖与设备状态</td></tr>
+      <tr><td>配置</td><td><code>/api/config</code> (GET/POST/reset)</td><td>读写全局配置</td></tr>
+      <tr><td>数据</td><td><code>/api/data/list|upload|validate|generate|preview</code>、<code>/api/data/fuyao/search|fetch</code>、<code>/api/data/corporate_actions/apply</code>、<code>/api/data/universe/apply</code></td><td>数据管理与行情接入</td></tr>
+      <tr><td>表达式/训练</td><td><code>/api/expression/parse|evaluate</code>、<code>/api/train/start|stop|list|status|log</code></td><td>表达式校验求值、训练任务管理</td></tr>
+      <tr><td>结果</td><td><code>/api/pool/list|detail</code>、<code>/api/methods/compare</code>、<code>/api/backtest/run</code></td><td>因子池、方法对比、回测</td></tr>
+      <tr><td>研究扩展</td><td><code>/api/robustness/analyze</code>、<code>/api/markets*</code>、<code>/api/execution/simulate|calibrate</code></td><td>过拟合检验、市场规则、撮合标定</td></tr>
+      <tr><td>知识/队列/实验</td><td><code>/api/knowledge/*</code>、<code>/api/queue/*</code>、<code>/api/experiments*</code></td><td>知识库、异步队列、实验注册表</td></tr>
     </tbody>
   </table>
 
-  <h3>9.2 catalog 驱动：为什么参数能自动出现在页面上</h3>
-  <p>这是前后端解耦的巧妙设计。<code>catalog.py</code> 用一个字典 <code>CATALOG</code> 描述了每种方法有哪些参数（key、标签、类型、默认值、范围、说明），前端读到后<b>动态生成表单控件</b>。所以新增一个参数，只改 catalog 一处，前端和后端命令构建就能同步——不用手写 UI。第 3 轮迭代补的两个参数就是这个机制。</p>
-  <pre><span class="c"># catalog.py 里一个参数的定义</span>
-{<span class="s">"key"</span>: <span class="s">"mutual_ic_thres"</span>, <span class="s">"label"</span>: <span class="s">"去冗余IC阈值"</span>,
- <span class="s">"type"</span>: <span class="s">"float"</span>, <span class="s">"default"</span>: <span class="s">0.7</span>, <span class="s">"min"</span>: <span class="s">0</span>, <span class="s">"max"</span>: <span class="s">1</span>, <span class="s">"step"</span>: <span class="s">0.05</span>,
- <span class="s">"desc"</span>: <span class="s">"入选因子与池内因子的IC相关性超过此值则视为冗余"</span>}
-<span class="c"># 前端 Mining.tsx 读到后自动渲染成一个滑块</span></pre>
-  <p>配置的持久化走 <code>runtime_config.json</code> → <code>AG_*</code> 环境变量 → <code>config.py</code> 读取（还记得第 3 节 config 里的 <code>_get_int("AG_MAX_EXPR_LENGTH", 15)</code> 吗）。所以你在 Settings 页改的全局参数，会通过环境变量注入到训练子进程里真实生效。LLM 的 API key 也走环境变量注入，不进命令行（避免明文）。</p>
+  <h2 id="s10"><span class="n">10</span>说明书① 总览页（/）</h2>
+  <div class="lead">每次打开看板的第一屏：一页看全局健康度、最近的训练与真实产出。所有数字都来自后端真实状态/落盘产物，没有就用「—」或空状态占位。</div>
+  <h3>显示什么 / 怎么用</h3>
+  <table>
+    <thead><tr><th style="width:170px">区块</th><th>显示内容</th><th>怎么用 / 什么原理</th></tr></thead>
+    <tbody>
+      <tr><td><b>更新于 + 刷新按钮</b></td><td>最近一次刷新时间</td><td>点「刷新」重新拉取全部数据；加载中按钮转圈</td></tr>
+      <tr><td><b>6 张 KPI 卡片</b></td><td>已保存因子池、最佳池 IC、最佳池总收益、最佳池最大回撤、训练任务数、数据集数</td><td>点任意卡片跳到对应页面。KPI 全部取自真实产物：最佳 IC 只取<b>挖掘池</b>（基线口径不同混算会误导），收益/回撤取该池真实落盘 trade_metrics，旧产物无值显示「—」</td></tr>
+      <tr><td><b>策略净值曲线</b></td><td>默认回测配置下的真实净值（信号→仓位）</td><td>X 轴是「第 N 个交易日」，无回测结果显示空状态并提示去回测页。这是默认参数的一次真实计算，不是示意图</td></tr>
+      <tr><td><b>方法 RankIC 对比</b></td><td>各方法真实样本外 RankIC 柱状图</td><td>只画有真实产物的方法；Naive 恒定信号无 IC 被排除；未运行的方法不显示，避免虚构柱高</td></tr>
+      <tr><td><b>近期训练任务</b></td><td>最近 5 条任务，含状态徽章、进度条、任务 ID</td><td>有运行中任务时每 3 秒自动刷新进度；「新建」跳挖掘页</td></tr>
+      <tr><td><b>运行环境</b></td><td>计算设备（CPU/GPU）、FastAPI、表达式引擎、RL(SB3) 状态</td><td>快速判断依赖是否齐全、能否跑 RL</td></tr>
+      <tr><td><b>快捷入口</b></td><td>表达式实验室 / 因子池 / 策略回测 三张卡片</td><td>一键跳到下一步常用页面</td></tr>
+    </tbody>
+  </table>
+  <div class="info"><b>加载健壮性：</b>若某项数据加载失败会显示黄色提示条 + 「重试」；只有全部失败才提示「无法连接后端」。这样个别接口波动不会让整页空白。</div>
 
-  <h3>9.3 训练任务是怎么跑起来的</h3>
-  <p>点「开始训练」后，<code>_build_command()</code> 根据方法拼出命令行：</p>
-  <pre><span class="c"># RL 方法 → 走 single_asset.train</span>
-python -m single_asset.train --data ... --steps 2000 --policy transformer ...
-<span class="c"># GP/DSO/LLM/HARLA → 走 single_asset.all_methods</span>
-python -m single_asset.all_methods --method gp --data ... --steps 2000 ...</pre>
-  <p><code>_run_task()</code> 用 <code>subprocess.Popen</code> 起子进程，逐行读 stdout 写日志，从日志里解析进度（如 <code>2000/100000</code>），任务状态存在内存和 JSON 文件里。前端轮询 <code>/api/train/status/{id}</code> 拿日志和进度。训练结束解析 <code>[RESULT_JSON]</code>。</p>
+  <h2 id="s11"><span class="n">11</span>说明书② 数据管理页（/data）</h2>
+  <div class="lead">「巧妇难为无米之炊」——这里准备行情数据。三种来源：<b>上传自有文件</b>、<b>用模型生成示例数据</b>、<b>从同花顺 fuyao 拉真实行情</b>，并即时校验能否用于挖掘。</div>
+  <h3>11.1 数据文件 / 上传 / 预览 / 校验</h3>
+  <table>
+    <thead><tr><th style="width:150px">控件</th><th>怎么用</th><th>干嘛的 / 原理</th></tr></thead>
+    <tbody>
+      <tr><td><b>数据文件列表</b></td><td>列出本地 CSV/Parquet/Feather，显示大小与来源</td><td>每个文件两个按钮：盾牌=校验能否挖掘，眼睛=预览前 40 行</td></tr>
+      <tr><td><b>上传数据</b></td><td>点击选择或拖拽文件到虚线框</td><td>支持 .csv/.parquet/.pq/.feather/.ft/.gz；列名大小写自动归一；上传即校验，脏数据（缺列、非数值、负价格、行数过少等）在入口被拒绝且不落盘</td></tr>
+      <tr><td><b>导入校验报告</b></td><td>上传/校验后自动出现</td><td>分别给出「单标的口径（时序 IC）」「横截面口径（long 面板）」是否可用，错误/警告分行列出，并给推荐口径。展开可看统计字段与完整 JSON</td></tr>
+      <tr><td><b>数据预览</b></td><td>点预览按钮，右侧表格显示前几行与总行数</td><td>数字保留 3 位小数，确认数据长相与日期顺序</td></tr>
+    </tbody>
+  </table>
+  <h3>11.2 生成示例数据</h3>
+  <p>用<b>几何布朗运动</b>合成一段 OHLCV（仅作功能输入，不是性能结论），参数全部由 catalog 渲染：文件名、天数、格式、随机种子、起始日期、日漂移 μ、日波动 σ、起始价、开盘噪声、高低影噪声、成交量对数均值/标准差。填好点「生成并保存」。</p>
+  <h3>11.3 同花顺 fuyao 真实行情</h3>
+  <p>需你自己的 API Key（<b>仅本次使用</b>，只走请求头，后端不读环境变量、不保存、不回显；前端输入框是密码框并做掩码显示）。支持能力：</p>
+  <table>
+    <thead><tr><th style="width:120px">维度</th><th>选项</th></tr></thead>
+    <tbody>
+      <tr><td>资产类型</td><td>A 股、A 股/同花顺指数、场内 ETF、场内 LOF（仅快照）、期货、期货商品指数、期权</td></tr>
+      <tr><td>行情模式</td><td>历史 K 线 history、行情快照 snapshot、分时 intraday（期货/期权）</td></tr>
+      <tr><td>其它参数</td><td>thscode（可逗号分隔批量，最多 10 个）、起止日期、复权方式（仅 A 股历史）、K 线周期（日/周/月）、分时阶段、交易日、保存文件名与格式</td></tr>
+    </tbody>
+  </table>
+  <p>先用「标的检索」按名称/代码找 thscode（可按交易所与资产类型过滤），点候选自动填入；再点「拉取并保存」。结果区显示资产类型、模式、行数、周期、区间、复权等徽章与完整 JSON。表单会用 <code>showWhen</code> 条件显示：例如选「快照」时自动隐藏仅历史 K 线才有的日期/复权参数。</p>
 
-  <h3>9.4 前端页面</h3>
-  <p><span class="path">web/frontend/src/App.tsx</span> 用 React Router 定义了 8 个页面，对应侧边栏的架构闭环顺序：</p>
-  <div class="grid">
-    <div class="card"><b>Overview</b> — 总览：系统状态、任务、因子池、KPI</div>
-    <div class="card"><b>Data</b> — 数据：上传/生成/预览数据</div>
-    <div class="card"><b>Mining</b> — 挖掘：选方法、调参数、看实时日志</div>
-    <div class="card"><b>Expression</b> — 表达式：校验/求值单个因子</div>
-    <div class="card"><b>Pool</b> — 因子池：查看挖出的因子与权重</div>
-    <div class="card"><b>Backtest</b> — 回测：净值曲线与风险指标</div>
-    <div class="card"><b>Compare</b> — 对比：5 种方法的横向比较</div>
-    <div class="card"><b>Settings</b> — 设置：全局参数、依赖状态</div>
+  <h2 id="s12"><span class="n">12</span>说明书③ 因子挖掘页（/mining）</h2>
+  <div class="lead">平台的核心操作台：选方法、配超参、预览命令、启动训练、盯日志。理解这一页，就理解了「Web 是怎么遥控内核」的全过程。</div>
+  <h3>12.1 选择方法</h3>
+  <p>方法按<b>挖掘方法</b>（RL / GP / LLM，自动产出新因子，蓝/橙/青圆点）与<b>基线方法</b>（Alpha158+LGBM / Naive，灰圆点，仅供对照）分两组标签页。点中某方法后，下方出现它的说明卡：类别徽章、方法描述、入口（如 <code>single_asset.train.run</code>）。可展开的「双口径」说明告诉你所有方法都支持 single（时序 IC）/ cross（横截面面板）。</p>
+  <h3>12.2 参数配置</h3>
+  <table>
+    <thead><tr><th style="width:150px">要点</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><b>参数来源</b></td><td>全部映射自 catalog，非写死 UI；顶部显示「N 个参数」徽章</td></tr>
+      <tr><td><b>基础 vs 高级</b></td><td>默认只显示常用参数（数据文件、预测周期、池容量、步数、策略网络等），点「展开全部高级参数」才显示 PPO 超参、网络层参数等；条件参数按需出现（如注意力头数仅 transformer/decoder 时显示）</td></tr>
+      <tr><td><b>数据文件</b></td><td>下拉选择已上传的数据，或留空用示例数据</td></tr>
+      <tr><td><b>重置默认 / 草稿</b></td><td>「重置默认」一键恢复 catalog 默认值；你改过的参数会存草稿，切页不丢</td></tr>
+    </tbody>
+  </table>
+  <h3>12.3 执行命令</h3>
+  <p>「预览命令」先生成但不运行，让你核对拼出的命令行；「启动训练」真正开跑。命令区可一键复制。原理：后端 <code>_build_command()</code> 按方法把参数拼成 CLI，<code>_run_task()</code> 用子进程执行、逐行读 stdout 写日志、从日志解析进度。改了任何参数后旧预览会清空，避免误读。</p>
+  <h3>12.4 任务监控 / 日志 / 输出</h3>
+  <table>
+    <thead><tr><th style="width:150px">区块</th><th>怎么用 / 说明</th></tr></thead>
+    <tbody>
+      <tr><td><b>任务列表</b></td><td>点任意任务查看其详情；状态徽章：已完成/运行中/排队中/失败/已停止/已中断</td></tr>
+      <tr><td><b>活动任务卡</b></td><td>显示进度条与百分比；运行中/排队中可点「停止」（二次确认，日志与中间产物保留，但本次不产出最终因子池）</td></tr>
+      <tr><td><b>实时日志</b></td><td>结构化日志按级别着色（ERROR 红/WARN 琥珀/OK 绿/INFO 蓝/RAW 灰），带时间戳、阶段、耗时；自动滚到底部；可「下载日志」为 .log</td></tr>
+      <tr><td><b>任务全量输出</b></td><td>列出任务 ID、方法、状态、退出码、错误、时间、超时/截断标记、资源限额，以及解析出的 <code>[RESULT_JSON]</code> 与完整 JSON</td></tr>
+    </tbody>
+  </table>
+  <div class="tip"><b>结果去哪看？</b>训练完成后到「因子池」页看挖出的表达式与权重，到「方法对比」看各方法真实指标。Toast 会提示任务完成/失败。</div>
+
+  <h2 id="s13"><span class="n">13</span>说明书④ 表达式实验室（/expression）</h2>
+  <div class="lead">因子的「代码编辑器 + 即时编译器」：手写一条表达式，立刻看到它的 IC / RankIC / ICIR / NW-t 与滚动 IC 曲线。是从「看别人挖」到「自己造」的入口。</div>
+  <h3>13.1 左侧组件库（三个标签）</h3>
+  <table>
+    <thead><tr><th style="width:100px">标签</th><th>内容</th><th>怎么用</th></tr></thead>
+    <tbody>
+      <tr><td><b>算子</b></td><td>44 个算子，按类别着色（一元紫/二元蓝/滚动青/双序列橙），显示元数与说明</td><td>顶部可搜索名称/说明/类别；点击即在右侧编辑器光标处插入，自动补空格</td></tr>
+      <tr><td><b>字段</b></td><td>11 个特征（$open/$close/…/$tr）、时间窗集合、常数集合</td><td>点击插入；$tr 是点级真实波幅，配 Mean/Ema 得到任意窗口 ATR</td></tr>
+      <tr><td><b>示例</b></td><td>动量、反转、波动率、价量相关等预设 + Alpha158 全量 158 条表达式</td><td>点击直接载入编辑器（替换当前内容）</td></tr>
+    </tbody>
+  </table>
+  <h3>13.2 编辑器与评价参数</h3>
+  <p>用<b>前缀函数式语法</b>：<code>Op(arg1, arg2)</code>，如 <code>Sub(Div(Ref($close,20),$close),1)</code>（20 日动量）。参数栏（catalog 驱动）：预测周期 target_horizon、IC 平滑周期 ic_period、数据回看天数、评价截止日、数据文件。<span class="kbd">⌘/Ctrl+Enter</span> 直接运行。</p>
+  <h3>13.3 结果区</h3>
+  <table>
+    <thead><tr><th style="width:150px">指标卡</th><th>含义</th></tr></thead>
+    <tbody>
+      <tr><td>IC</td><td>因子与未来收益的 Pearson 相关</td></tr>
+      <tr><td>Rank IC</td><td>秩相关，抗异常值</td></tr>
+      <tr><td>ICIR</td><td>IC 均值 / 标准差，衡量稳定性</td></tr>
+      <tr><td>NW t 统计量</td><td>Newey-West 自相关修正后的 t 值（括号显示分段数）</td></tr>
+    </tbody>
+  </table>
+  <p>下方还有：滚动 IC 序列面积图（X 轴为「第 N 个交易日」）、「用此表达式回测」（带表达式跳到回测页）、「收藏到知识库」（带表达式跳到研究页并预填）、以及评估完整输出 JSON。语法错误会在编辑器下方显示可读报错。</p>
+
+  <h2 id="s14"><span class="n">14</span>说明书⑤ 因子池页（/pool）</h2>
+  <div class="lead">挖掘的「成果陈列馆」：一个因子池 = 一组带权重的表达式，线性组合成一个综合信号。这里看每条因子、权重、IC 与真实交易指标。</div>
+  <h3>显示什么 / 怎么用</h3>
+  <table>
+    <thead><tr><th style="width:170px">区块</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><b>5 张概览卡</b></td><td>池数量、最佳组合 IC（基线则显示样本外 IC）、样本外总收益率、最大回撤、当前池因子数；收益/回撤取真实落盘值，无则「—」</td></tr>
+      <tr><td><b>已保存因子池列表</b></td><td>可按文件名筛选；每条显示条数、指标值、收益/回撤。点选切换右侧详情。无产物时提示先去挖掘</td></tr>
+      <tr><td><b>交易指标卡</b></td><td>总收益率、年化收益率、夏普、最大回撤——与回测页同口径的真实样本外值</td></tr>
+      <tr><td><b>明细表</b></td><td>挖掘池显示「表达式/权重/IC」并可「复制」「回测」；Naive 基线显示买入持有指标；Alpha158 基线显示特征重要性</td></tr>
+      <tr><td><b>权重分布图</b></td><td>每条因子绝对权重的柱状图，直观看出组合由哪些因子主导</td></tr>
+      <tr><td><b>完整输出 JSON</b></td><td>后端 pool/detail 的全部字段（方法、口径说明、指标）</td></tr>
+    </tbody>
+  </table>
+  <div class="info"><b>原理：</b>权重来自因子池的优化（第 6 章）：L1 正则逼出稀疏权重，相关性过高的因子被剔除。所以「权重分布」本身就是去冗余后的结果。</div>
+
+  <h2 id="s15"><span class="n">15</span>说明书⑥ 策略回测页（/backtest）</h2>
+  <div class="lead">验证因子「到底赚不赚钱」：把一条表达式当作信号，走一遍简化择时回测，看净值曲线与风险指标。</div>
+  <h3>15.1 回测配置（左栏）</h3>
+  <p>信号表达式（可为空=默认动量，也支持从表达式实验室带入）、回测数据（示例或已上传文件）、以及 catalog 渲染的全部参数：买入/卖出费率、信号截断 z_clip、标准化方式 z_mode（扩展/滚动窗口，均只用历史避免前视）、滚动窗口 z_window、信号滞后 signal_lag、年化交易日 ann、多重检验次数 n_trials、成本模型 cost_model（固定费率 flat / 市场规则 market）、市场 market、滑点 bps、初始资金。<span class="kbd">⌘/Ctrl+Enter</span> 运行；也可一键「在表达式实验室中打开」。</p>
+  <div class="warn"><b>口径说明（页面明确标注）：</b>这是<b>单标的择时简化回测</b>（信号 → 因果标准化 → 可选滞后 → tanh 仓位 → 双边成本 → 净值），不是原项目 Qlib 的多股票 TopkDropoutStrategy。图中「基准净值」= 买入持有 = 方法对比页的 Naive 基线，用来看策略是否跑赢「不折腾」下限。净值起点归一化为 1，纵轴是净值倍数。</div>
+  <h3>15.2 结果区（右栏）</h3>
+  <table>
+    <thead><tr><th style="width:160px">区块</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><b>5 张指标卡</b></td><td>夏普比率、年化收益、累计收益、最大回撤、胜率（涨红跌绿，遵循 A 股习惯）</td></tr>
+      <tr><td><b>稳健性 DSR</b></td><td>Deflated Sharpe Ratio：对多重检验、偏度、峰度校正后的显著性，含期望最大 Sharpe、haircut、显著性判定</td></tr>
+      <tr><td><b>交易成本明细</b></td><td>成本模型、市场、初始资金、滑点、换手合计、总成本、有效成本率，以及佣金/印花税/过户费等明细（按模型逐日计算）</td></tr>
+      <tr><td><b>净值曲线</b></td><td>策略 vs 买入持有基准；X 轴「第 N 个交易日」，含图例与区间统计</td></tr>
+      <tr><td><b>执行轨迹与诊断</b></td><td>日志 + 信号/仓位/收益统计、换手/成本汇总、各阶段耗时——让回测不再是黑盒</td></tr>
+      <tr><td><b>完整回测输出 JSON</b></td><td>全部后端字段</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="s16"><span class="n">16</span>说明书⑦ 方法对比页（/compare）</h2>
+  <div class="lead">「五种方法谁更强」的横向看板。所有指标都来自<b>真实训练产物</b>——没跑过的方法不显示数值，绝不编造对比。</div>
+  <h3>显示什么 / 怎么用</h3>
+  <table>
+    <thead><tr><th style="width:170px">区块</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td><b>顶部说明条</b></td><td>说明指标来源；加载失败可重试；无任何真实产物时整页显示空状态引导去挖掘</td></tr>
+      <tr><td><b>IC / RankIC 对比图</b></td><td>各方法真实样本外 IC/RankIC 柱状图；LGBM 基线画一条参考虚线；Naive 恒定信号无 IC 被排除</td></tr>
+      <tr><td><b>收益 / 回撤对比图</b></td><td>总收益率（涨红跌绿）与最大回撤；只显示有真实净值产物的方法</td></tr>
+      <tr><td><b>方法特性矩阵</b></td><td>表格：类别、速度、单标的/横截面支持，以及真实 IC/RankIC/收益/回撤；Naive 的 IC 标「—（恒定信号）」，未运行标「—」</td></tr>
+      <tr><td><b>方法特性卡片</b></td><td>每种方法一张卡：全称、原理简介、优势、注意点、数据依赖（是否需要 Qlib）</td></tr>
+      <tr><td><b>完整对比 JSON</b></td><td>后端返回的全部元数据与指标字段</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="s17"><span class="n">17</span>说明书⑧ 全局配置页（/settings）</h2>
+  <div class="lead">「改变引擎行为的中枢」：改算子集合、表达式长度、时间窗、常数，以及训练任务资源与安全防护边界。这里改的值会真实影响下一次训练/请求。</div>
+  <h3>17.1 全局配置标签</h3>
+  <table>
+    <thead><tr><th style="width:180px">卡片</th><th>可编辑内容</th></tr></thead>
+    <tbody>
+      <tr><td><b>搜索与生成配置</b></td><td>MAX_EXPR_LENGTH（表达式最大长度）、MAX_EPISODE_LENGTH、DELTA_TIMES（时间窗集合）、CONSTANTS（常数集合）、REWARD_PER_STEP、OPERATORS（启用算子）、COMPUTE_MAX_CONCURRENT、QUEUE_MAX_HISTORY 等。列表以逗号分隔输入</td></tr>
+      <tr><td><b>训练任务资源与保留策略</b></td><td>TASK_* 系列：最大并发、超时秒数、日志字节上限、保留天数、历史条数上限</td></tr>
+      <tr><td><b>资源与安全边界</b></td><td>GUARD_* 系列：请求体上限、表达式字符上限、目录存储配额、写操作限流；部署级 ALPHAGEN_* 环境变量可覆盖</td></tr>
+      <tr><td><b>API 访问密钥</b></td><td>后端设了 ALPHAGEN_API_KEY 时在此填同一密钥；仅存 sessionStorage（关标签页即失效），后续请求自动带 X-API-Key 请求头</td></tr>
+      <tr><td><b>默认算子集合</b></td><td>只读展示当前启用/未启用的算子徽章，随上方配置更新</td></tr>
+    </tbody>
+  </table>
+  <p>保存前前端会做类型/非空/有限值/范围校验，阻止 NaN 与空值提交；有未保存修改时提示并可「撤销修改」，<span class="kbd">⌘/Ctrl+S</span> 快速保存，离开页面会二次提醒。「恢复默认」有二次确认。改算子集合/时间窗会改变动作空间，<b>需重新训练才生效</b>。</p>
+  <h3>17.2 依赖状态 / 关于 标签</h3>
+  <p>「依赖状态」列出关键 Python 依赖是否安装及版本、计算设备、Python 版本、项目目录、已保存池数/任务数，附系统状态 JSON。「关于」给出原项目/Fork 链接、论文出处与技术栈说明。</p>
+
+  <h2 id="s18"><span class="n">18</span>说明书⑨ 研究与稳健性页（/research）</h2>
+  <div class="lead">进阶研究工具箱，6 个标签页各自独立。这里集中了「检验因子是不是过拟合、交易成本怎么算、知识怎么沉淀、数据怎么治理、任务怎么排队、实验怎么追溯」。</div>
+  <table>
+    <thead><tr><th style="width:120px">标签</th><th>显示什么 / 怎么用</th><th>什么原理</th></tr></thead>
+    <tbody>
+      <tr><td><b>稳健性检验</b></td><td>粘贴一维收益序列或 [T,N] 多策略收益矩阵（JSON，必须来自真实产物，无示例填充），配年化/CSCV 分块数/多重检验次数/最大组合数，点「运行检验」</td><td>PBO 用 CSCV（组合对称交叉验证）估计过拟合概率；DSR 对多重检验做 Sharpe 收缩，含偏度/峰度修正</td></tr>
+      <tr><td><b>市场与撮合</b></td><td>① 多市场规则表（CN/HK/US 的币种、时区、时段、结算、最小单位、涨跌停、费用等，可编辑/保存/重置）；② 市场规则校验；③ 撮合模拟（市价/限价、部分成交、滑点、冲击、费用，输出成交明细与未成交）；④ 冲击模型标定（最小二乘拟合平方根冲击，R²，可一键回填到撮合配置）</td><td>撮合按市场真实制度逐笔约束；冲击 = eta/√参与率 + gamma·参与率 + alpha，用成交明细拟合</td></tr>
+      <tr><td><b>因子知识库</b></td><td>新增条目（名称/表达式/分类/标签/来源/指标JSON/说明），列表搜索/分类/标签过滤/编辑/删除，从因子池导入、导出 Markdown、刷新统计</td><td>JSON 落盘、线程安全原子写；分类含动量趋势/反转/波动率/量价/价值/质量/其他；支持从表达式实验室「收藏」带入</td></tr>
+      <tr><td><b>数据治理</b></td><td>公司行为复权（拆股/送转/分红/配股事件 JSON，前/后复权）；历史股票池 point-in-time 过滤（symbol/上市日/退市日 JSON）</td><td>复权消除价格跳变；point-in-time 过滤保留退市前区间，输出幸存者偏差报告</td></tr>
+      <tr><td><b>异步队列</b></td><td>提交任务（类型 robustness/backtest/knowledge_export、优先级、列表上限）、查看队列状态与任务表、详情、取消；稳健性任务复用「稳健性检验」里那份真实收益数据</td><td>优先级队列 + 有界 worker（默认 2）+ 持久化 + 重启中断标记；大结果落盘只留摘要</td></tr>
+      <tr><td><b>实验追踪</b></td><td>只读浏览 experiment.json 清单：状态、算法/口径、参数指纹、数据集指纹、结果/错误，按条数/状态/关键字筛选，查看详情</td><td>每次训练落一份实验记录，密钥脱敏、路径只记逻辑名，用于复现与审计</td></tr>
+    </tbody>
+  </table>
+  <div class="warn"><b>数据真实性：</b>稳健性检验与异步队列<b>只接受你粘贴的真实收益序列</b>，没有示例收益自动填充、也没有内置 demo 池。没数据就留空，按钮禁用。</div>
+
+  <h2 id="s19"><span class="n">19</span>数据真实性铁律（最高优先级）</h2>
+  <p>这是本项目当前<b>最高优先级</b>的约束，也是你看板时判断「这个数可信吗」的标准：</p>
+  <div class="lead">
+    <b>所有展示给用户的数据，必须为真实计算或真实落盘产物。</b>禁止示意、示例、合成、虚构的性能值（IC / RankIC / 收益 / 回撤 / 净值曲线）。没有真实产物时，显示「—」或空状态，绝不编一个数填上。
   </div>
-  <p>技术栈：React 19 + TypeScript + Vite + Tailwind CSS 4 + shadcn 风格组件 + Recharts 图表。<code>lib/api.ts</code> 封装了所有 fetch 调用。</p>
+  <table>
+    <thead><tr><th>场景</th><th>现行做法</th></tr></thead>
+    <tbody>
+      <tr><td>方法对比 / 总览 KPI</td><td>由真实实验清单与落盘产物聚合；未运行的方法不显示数值</td></tr>
+      <tr><td>净值 / IC 曲线</td><td>真实回测/评估结果；无数据显示空状态并提示去运行</td></tr>
+      <tr><td>因子池收益/回撤</td><td>取真实 trade_metrics；旧产物无字段显示「—」</td></tr>
+      <tr><td>稳健性检验 / 异步队列</td><td>只接受用户粘贴的真实收益序列；删除了示例填充与 demo 池</td></tr>
+      <tr><td>示例数据生成 / __demo OHLCV</td><td>是用户主动选择的<b>功能输入</b>（用来跑通流程），不是性能结论</td></tr>
+      <tr><td>Naive 基线 IC</td><td>恒定信号 IC 恒为 0，标「—（恒定信号）」，不画进 IC 对比图避免误导</td></tr>
+    </tbody>
+  </table>
+  <p>这条铁律由后端契约测试与前端 Compare/Overview/Research 测试共同守护。你在页面上看到的每一个数字，都可以点开「完整 JSON」追到它的来源。</p>
 
-  <h2 id="s10"><span class="n">10</span>动手：运行、调试、扩展</h2>
-
-  <h3>10.1 环境安装</h3>
-  <pre><span class="c"># Python 后端（根目录）</span>
+  <h2 id="s20"><span class="n">20</span>动手：运行、调试、扩展</h2>
+  <h3>20.1 环境安装</h3>
+  <pre><span class="c"># Python 后端（根目录）：Python 3.11+</span>
 pip install -r requirements.txt
-<span class="c"># 注意：运行环境是 Python 3.11，numpy 锁 2.4.6（更高版本要 3.12）</span>
+<span class="c"># numpy/scipy 用下限约束，pip 按当前 Python 自动选可装的最新版：
+# 3.12+ 得 numpy 2.5.x / scipy 1.18.x；3.11 得 2.4.6 / 1.17.1</span>
 
 <span class="c"># Web 前端</span>
 cd web/frontend && pnpm install</pre>
-
-  <h3>10.2 三步跑通（从最快到完整）</h3>
-  <div class="step"><b>第 1 步 · 自检（30 秒，不依赖 RL/Web）：</b><br>
-    <code>PYTHONPATH=. python -m single_asset.smoke_test</code><br>
-    它会造一份合成行情，走完「数据→表达式→时序IC→因子池→组合IC」，打印每步结果。这是理解全链路最好的起点，也是验证环境是否正常的最快方法。</div>
-  <div class="step"><b>第 2 步 · 跑 4 种挖掘方法：</b><br>
-    <code>PYTHONPATH=. python -m single_asset.all_methods --method gp --data data/你的数据.csv --steps 2000</code><br>
-    把 <code>gp</code> 换成 <code>dso / llm / harla</code> 即可试其他方法。结果存到 <code>out/single_asset/gp_pool.json</code>，屏幕打印一行 <code>[RESULT_JSON]</code>。</div>
-  <div class="step"><b>第 3 步 · 跑 RL 方法（最耗时）：</b><br>
-    <code>PYTHONPATH=. python -m single_asset.train --data data/你的数据.parquet --steps 10000 --policy lstm</code><br>
-    换 <code>--policy transformer</code> 或 <code>decoder</code> 就是「换脑子」。</div>
-
-  <h3>10.3 数据从哪来</h3>
-  <p>只要存成含 date/open/high/low/close/volume 的 CSV 或 Parquet 即可，各市场举例：</p>
-  <table>
-    <thead><tr><th>品种</th><th>获取方式</th></tr></thead>
-    <tbody>
-      <tr><td>A股/ETF</td><td><code>akshare.stock_zh_a_hist(symbol, adjust="hfq")</code></td></tr>
-      <tr><td>美股</td><td><code>yfinance.download(ticker)</code></td></tr>
-      <tr><td>期货</td><td><code>akshare.futures_zh_daily_sina</code>（需自行拼连续合约）</td></tr>
-      <tr><td>加密货币</td><td><code>ccxt</code> 的 <code>exchange.fetch_ohlcv(...)</code></td></tr>
-    </tbody>
-  </table>
-  <p>不想准备数据？Web 的 Data 页有「生成示例数据」按钮，或跑目录里的示例合成数据。</p>
-
-  <h3>10.4 启动 Web 看板</h3>
-  <pre><span class="c"># 终端 1：启动后端</span>
+  <h3>20.2 三步跑通（从最快到完整）</h3>
+  <div class="step"><b>第 1 步 · 自检（30 秒）：</b><br><code>PYTHONPATH=. python -m single_asset.smoke_test</code><br>造一份数据走完「数据→表达式→时序IC→因子池→组合IC」，打印每步结果。</div>
+  <div class="step"><b>第 2 步 · 跑挖掘/基线方法：</b><br><code>PYTHONPATH=. python -m single_asset.all_methods --method gp --data data/x.csv --steps 2000</code><br>把 <code>gp</code> 换成 <code>llm</code> 试其他挖掘方法；基线用 <code>python -m single_asset.alpha158_lgbm</code> / <code>naive_baseline</code>。结果存 <code>out/single_asset/*_pool.json</code>。</div>
+  <div class="step"><b>第 3 步 · 跑 RL（最耗时）：</b><br><code>PYTHONPATH=. python -m single_asset.train --data data/x.parquet --steps 10000 --policy lstm</code><br>换 <code>--policy transformer</code> 或 <code>decoder</code> 即「换脑子」。</div>
+  <h3>20.3 数据从哪来</h3>
+  <p>存成含 date/open/high/low/close/volume 的 CSV 或 Parquet（横截面另需 instrument 列）。可用 akshare（A股）、yfinance（美股）、ccxt（加密）等；或用 Web 数据页的 fuyao 拉真实行情、用「生成示例数据」跑通流程。</p>
+  <h3>20.4 启动 Web 看板</h3>
+  <pre><span class="c"># 终端 1：后端（默认 8000；公网部署用 3000）</span>
 PYTHONPATH=. uvicorn web.api.main:app --host 0.0.0.0 --port 8000
-<span class="c"># 终端 2：启动前端开发服务器</span>
+<span class="c"># 终端 2：前端开发服务器</span>
 cd web/frontend && pnpm dev
-<span class="c"># 浏览器打开前端地址（默认 http://localhost:5173）</span></pre>
-  <div class="tip">前端开发服务器会把 API 请求转发到后端。若后端接口正常但前端报错，先用 <code>curl http://localhost:8000/api/health</code> 确认后端活着。</div>
-
-  <h3>10.5 我想改东西，该动哪里</h3>
+<span class="c"># 浏览器打开 http://localhost:5173</span></pre>
+  <div class="tip">前端 dev 服务器把 API 请求转发到后端。若接口正常但前端报错，先 <code>curl http://localhost:8000/api/health</code> 确认后端活着。</div>
+  <h3>20.5 我想改东西，该动哪里</h3>
   <table>
     <thead><tr><th>需求</th><th>改哪里</th></tr></thead>
     <tbody>
-      <tr><td>加一个新算子（如 Rank 的变体）</td><td><code>expression.py</code> 写算子类 → 加入 <code>Operators</code> 列表 → <code>config.py</code> 的 <code>_OPERATOR_BY_NAME</code> 和默认集合同步加</td></tr>
-      <tr><td>换个评价口径（如改用 ICIR）</td><td><code>single_asset/calculator.py</code> 的 <code>_calc_IC</code></td></tr>
-      <tr><td>调因子池的权重优化目标</td><td><code>linear_alpha_pool.py</code> 的 <code>optimize()</code>（MseAlphaPool 用 L1 正则的最小二乘目标）</td></tr>
-      <tr><td>加一种挖掘方法</td><td><code>all_methods.py</code> 写 <code>run_xxx</code> → CLI 加 <code>--method</code> 选项 → <code>catalog.py</code> 加方法元数据 → <code>main.py</code> 的 <code>_build_command</code> 加分派</td></tr>
-      <tr><td>加一个前端可调参数</td><td>只在 <code>catalog.py</code> 加参数定义 + <code>main.py</code> 的 <code>_build_command</code> 读取并拼进命令行（前端自动渲染）</td></tr>
-      <tr><td>换策略网络</td><td><code>policy.py</code> 加一个类 → 注册进 <code>POLICY_NETWORKS</code> → <code>build_features_extractor</code> 加分支</td></tr>
+      <tr><td>加新算子</td><td><code>expression.py</code> 写算子类 → 加入 <code>Operators</code> → <code>config.py</code> 与 <code>catalog.py</code> 同步</td></tr>
+      <tr><td>换评价口径</td><td><code>single_asset/calculator.py</code></td></tr>
+      <tr><td>调因子池目标</td><td><code>linear_alpha_pool.py</code> 的 <code>optimize()</code></td></tr>
+      <tr><td>加一种方法</td><td>写 run_xxx → CLI 加 --method → <code>catalog.py</code> 加元数据 → <code>main.py</code> 的 <code>_build_command</code> 加分派 → 同步前端契约测试</td></tr>
+      <tr><td>加一个前端可调参数</td><td>只在 <code>catalog.py</code> 加定义 + <code>_build_command</code> 读取拼进命令行（前端自动渲染）</td></tr>
+      <tr><td>换策略网络</td><td><code>policy.py</code> 加类 → 注册 <code>POLICY_NETWORKS</code> → <code>build_features_extractor</code> 加分支</td></tr>
     </tbody>
   </table>
 
-  <h2 id="s11"><span class="n">11</span>术语小抄 & 常见坑</h2>
-
-  <h3>11.1 一页术语表</h3>
+  <h2 id="s21"><span class="n">21</span>术语小抄 &amp; 常见坑</h2>
+  <h3>21.1 一页术语表</h3>
   <table>
     <thead><tr><th>术语</th><th>含义</th></tr></thead>
     <tbody>
       <tr><td>Alpha / 因子</td><td>能从行情算出预测信号的数学表达式</td></tr>
       <tr><td>IC / RankIC</td><td>因子与未来收益的相关性（Pearson / Spearman）</td></tr>
       <tr><td>ICIR</td><td>IC 均值 ÷ IC 标准差，衡量因子稳定性</td></tr>
-      <tr><td>Newey-West t</td><td>用 HAC 标准误修正自相关后的 t 统计量，避免重叠收益高估 IC</td></tr>
-      <tr><td>表达式树</td><td>把前缀表达式表示成树，叶子是特征/常数，节点是算子</td></tr>
-      <tr><td>因子池 / AlphaPool</td><td>装多个因子并用线性组合计算组合 IC 的容器</td></tr>
-      <tr><td>mutual IC</td><td>两个因子的相关性，用于去冗余（太像的不重复收）</td></tr>
-      <tr><td>动作屏蔽</td><td>RL 中屏蔽当前非法动作，保证拼出的表达式合法</td></tr>
-      <tr><td>鸭子类型适配</td><td>只要对象有同名属性/方法就能替换，本项目用它把横截面引擎改成单标的</td></tr>
-      <tr><td>target_horizon / h</td><td>预测未来几根 K 线的收益</td></tr>
-      <tr><td>train_end / oos_start</td><td>训练/样本外的时间切分点（时序任务必须按时间切，不能随机切）</td></tr>
+      <tr><td>Newey-West t</td><td>HAC 标准误修正自相关后的 t 统计量，避免重叠收益高估 IC</td></tr>
+      <tr><td>PBO / DSR</td><td>过拟合概率（CSCV）/ Deflated Sharpe（多重检验校正）</td></tr>
+      <tr><td>表达式树</td><td>前缀表达式表示成树，叶子是特征/常数，节点是算子</td></tr>
+      <tr><td>因子池 / AlphaPool</td><td>装多个因子并线性组合计算组合 IC 的容器</td></tr>
+      <tr><td>mutual IC</td><td>两因子相关性，用于去冗余</td></tr>
+      <tr><td>动作屏蔽</td><td>RL 中屏蔽非法动作，保证拼出的表达式合法</td></tr>
+      <tr><td>训练/样本外</td><td>按时间切分（train_end / oos_start），不能随机切，防未来函数</td></tr>
+      <tr><td>catalog</td><td>后端能力目录（单一真相源），前端据此动态渲染所有参数</td></tr>
     </tbody>
   </table>
-
-  <h3>11.2 新手常踩的坑</h3>
+  <h3>21.2 新手常踩的坑</h3>
   <div class="warn">
     <ol>
-      <li><b>数据太短报错：</b>"数据太短: X 行" —— 行数必须大于 <code>max_backtrack_days + max_future_days</code>。要么加数据，要么减小这两个窗口。</li>
-      <li><b>IC 全是 0：</b>多半是还在用横截面口径，或数据没按时间排序（SingleAssetData 会自动 sort_index，但确保有 date 列）。</li>
-      <li><b>越界 OutOfDataRangeError：</b>target 用了未来收益，<code>max_future_days</code> 必须 ≥ target_horizon。引擎里已自动取 <code>max(30, h+5)</code>。</li>
-      <li><b>表达式写法：</b>必须用前缀函数式 <code>Ref($close,20)</code>，不是 <code>close.shift(20)</code> 那种中缀写法。</li>
-      <li><b>时间窗单位：</b>写 <code>20</code> 或 <code>20d</code> 都表示 20 天；<code>Ref</code> 的负数表示前视（未来）。</li>
-      <li><b>多头注意力报错：</b>transformer/decoder 要求 <code>d_model % n_head == 0</code>（如 128 ÷ 4 ✓）。</li>
-      <li><b>Web 改参数不生效：</b>全局参数在 Settings 保存后，要重新启动训练任务才会通过环境变量注入新进程。</li>
+      <li><b>数据太短报错：</b>行数必须大于 <code>max_backtrack_days + max_future_days</code>；加数据或减小窗口。</li>
+      <li><b>IC 全是 0：</b>多半是口径不对或数据没按时间排序。</li>
+      <li><b>越界 OutOfDataRangeError：</b><code>max_future_days</code> 需 ≥ target_horizon，引擎已自动取 <code>max(30, h+5)</code>。</li>
+      <li><b>表达式写法：</b>必须用前缀 <code>Ref($close,20)</code>，不是 <code>close.shift(20)</code>。</li>
+      <li><b>多头注意力报错：</b>transformer/decoder 要求 <code>d_model % n_head == 0</code>。</li>
+      <li><b>Web 改参数不生效：</b>全局参数在设置页保存后，要重新启动训练任务才会注入新进程；改算子/时间窗需重新训练。</li>
+      <li><b>fuyao 拉取失败：</b>API Key 必须本次在页面填入（不保存）；确认资产类型与模式匹配（LOF 仅快照、指数/ETF 仅日线）。</li>
+      <li><b>看到「—」：</b>表示无真实产物，不是 bug；先去对应页面运行任务产生真实结果。</li>
     </ol>
   </div>
-
-  <h3>11.3 一张「代码导航表」收尾</h3>
+  <h3>21.3 代码导航表</h3>
   <table>
     <thead><tr><th>我想看…</th><th>打开这个文件</th></tr></thead>
     <tbody>
-      <tr><td>数据怎么读、格式转换</td><td><span class="path">single_asset/data.py</span></td></tr>
-      <tr><td>有哪些算子、表达式怎么求值</td><td><span class="path">alphagen/data/expression.py</span></td></tr>
-      <tr><td>字符串怎么解析成表达式树</td><td><span class="path">alphagen/data/parser.py</span></td></tr>
-      <tr><td>IC 怎么算、什么叫好因子</td><td><span class="path">single_asset/calculator.py</span></td></tr>
-      <tr><td>因子怎么入池、权重怎么优化</td><td><span class="path">alphagen/models/linear_alpha_pool.py</span></td></tr>
-      <tr><td>5 种方法的搜索逻辑</td><td><span class="path">single_asset/all_methods.py</span> + <span class="path">train.py</span></td></tr>
-      <tr><td>RL 环境/动作屏蔽/网络</td><td><span class="path">alphagen/rl/</span> + <span class="path">alphagen/data/tree.py</span></td></tr>
+      <tr><td>数据怎么读</td><td><span class="path">single_asset/data.py</span></td></tr>
+      <tr><td>算子/表达式求值</td><td><span class="path">alphagen/data/expression.py</span></td></tr>
+      <tr><td>字符串→表达式树</td><td><span class="path">alphagen/data/parser.py</span></td></tr>
+      <tr><td>IC 怎么算</td><td><span class="path">single_asset/calculator.py</span></td></tr>
+      <tr><td>因子入池/权重优化</td><td><span class="path">alphagen/models/linear_alpha_pool.py</span></td></tr>
+      <tr><td>5 种方法逻辑</td><td><span class="path">all_methods.py</span> + <span class="path">train.py</span> + 基线脚本</td></tr>
       <tr><td>Web 后端接口</td><td><span class="path">web/api/main.py</span></td></tr>
       <tr><td>前端参数从哪来</td><td><span class="path">web/api/catalog.py</span></td></tr>
+      <tr><td>前端页面源码</td><td><span class="path">web/frontend/src/pages/</span></td></tr>
       <tr><td>最小可运行示例</td><td><span class="path">single_asset/smoke_test.py</span></td></tr>
     </tbody>
   </table>
 
   <div class="lead" style="margin-top:26px">
-    <b>结语：</b>读到这，你已经有了完整的 mental model：<b>数据变成张量 → 表达式描述因子 → 时序 IC 打分 → 因子池组合 → 5 种方法循环搜索 → Web 只是遥控器</b>。下一步最好的学习方式是——亲手跑一遍 <code>smoke_test</code>，对着打印结果回看第 3~6 节的代码，然后改一个算子或参数，看结果怎么变。动手一次，胜过读十遍。
+    <b>结语：</b>读完这份指南，你应该同时拥有两张地图：一张是<b>内核地图</b>（数据→表达式→时序 IC→因子池→3 挖掘循环搜索 + 2 基线对照 → Web 只是遥控器），另一张是<b>看板地图</b>（9 个页面各显示什么、每个按钮怎么用、每个数字从哪来）。下一步最好的学习方式——亲手在数据页传一份行情、在挖掘页跑一个小任务、去因子池和回测页看真实结果，再在表达式实验室改一条公式看 IC 怎么变。动手一次，胜过读十遍。
   </div>
 
-  <div class="footer">AlphaGen 新手完全指南 · 配套全链路流程图与代码级讲解 · 2026-12-14</div>
+  <div class="footer">AlphaGen 新手完全指南 · 全链路流程图 + 代码级原理 + 逐页前端说明书 · 更新 2026-12-16</div>
 </div>
 </body>
 </html>
