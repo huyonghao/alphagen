@@ -1,14 +1,18 @@
 import * as React from "react"
-import { NavLink, useLocation } from "react-router-dom"
+import { NavLink, useLocation, useNavigate } from "react-router-dom"
 import {
   LayoutDashboard, FlaskConical, Braces, Layers3, Database,
   LineChart, GitCompareArrows, Settings2, ShieldCheck, ChevronLeft, PanelLeft,
-  Search, Bell, ExternalLink, CircleHelp, Activity, Zap,
+  Search, Bell, ExternalLink, CircleHelp, Activity, Zap, Keyboard, RefreshCw,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { CommandPalette } from "@/components/CommandPalette"
+import { ToastViewport } from "@/components/Toast"
+import { api } from "@/lib/api"
 
 // 侧边栏按「架构闭环」顺序组织：入口总览 + 一条从数据到验证的工作流链路。
 // step 表示闭环中的执行顺序；flow 为该阶段的简要说明。
@@ -40,11 +44,60 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   "/research": { title: "研究与稳健性", sub: "过拟合检验、撮合模拟、因子知识库、公司行为/股票池与异步队列" },
 }
 
+const COLLAPSE_KEY = "alphagen.sidebar.collapsed"
+
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const [collapsed, setCollapsed] = React.useState(false)
+  const [collapsed, setCollapsed] = React.useState<boolean>(() => {
+    try { return localStorage.getItem(COLLAPSE_KEY) === "1" } catch { return false }
+  })
   const [mobileOpen, setMobileOpen] = React.useState(false)
+  const [paletteOpen, setPaletteOpen] = React.useState(false)
+  const [helpOpen, setHelpOpen] = React.useState(false)
+  const [notifOpen, setNotifOpen] = React.useState(false)
+  const [tasks, setTasks] = React.useState<any[]>([])
   const loc = useLocation()
   const meta = TITLES[loc.pathname] || TITLES["/"]
+  const nav = useNavigate()
+
+  const toggleCollapsed = () => setCollapsed((c) => {
+    const next = !c
+    try { localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0") } catch {}
+    return next
+  })
+
+  // 全局快捷键：⌘K / Ctrl+K 打开命令面板
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  // 移动端抽屉：Esc 关闭
+  React.useEffect(() => {
+    if (!mobileOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMobileOpen(false) }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [mobileOpen])
+
+  const refreshTasks = React.useCallback(() => {
+    api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
+  }, [])
+
+  React.useEffect(() => {
+    refreshTasks()
+    const id = window.setInterval(refreshTasks, 30000)
+    return () => window.clearInterval(id)
+  }, [refreshTasks])
+
+  const activeTasks = tasks.filter((t) => t.status === "running" || t.status === "queued")
+  const failedTasks = tasks.filter((t) => t.status === "failed")
+  const alertCount = activeTasks.length + failedTasks.length
 
   const SidebarInner = () => (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -165,7 +218,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* 移动端抽屉 */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="导航菜单">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileOpen(false)} />
           <aside className="absolute left-0 top-0 h-full w-60 shadow-xl">
             <SidebarInner />
@@ -176,10 +229,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Header */}
         <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-          <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(true)}>
+          <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(true)} aria-label="打开导航菜单">
             <PanelLeft className="h-5 w-5" />
           </Button>
-          <Button variant="ghost" size="icon" className="hidden md:inline-flex" onClick={() => setCollapsed((c) => !c)}>
+          <Button
+            variant="ghost" size="icon" className="hidden md:inline-flex" onClick={toggleCollapsed}
+            aria-label={collapsed ? "展开侧边栏" : "收起侧边栏"}
+            title={collapsed ? "展开侧边栏" : "收起侧边栏"}
+          >
             {collapsed ? <PanelLeft className="h-5 w-5" /> : <ChevronLeft className="h-5 w-5" />}
           </Button>
           <div className="min-w-0">
@@ -187,16 +244,86 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <p className="hidden truncate text-xs text-muted-foreground sm:block">{meta.sub}</p>
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <div className="hidden items-center gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground lg:flex">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden items-center gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted lg:flex"
+              aria-label="打开命令面板"
+            >
               <Search className="h-3.5 w-3.5" />
-              <span>搜索表达式、算子…</span>
+              <span>搜索页面、算子、表达式…</span>
               <kbd className="ml-2 rounded border bg-background px-1 font-mono text-[10px]">⌘K</kbd>
-            </div>
+            </button>
+            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setPaletteOpen(true)} aria-label="搜索">
+              <Search className="h-4 w-4" />
+            </Button>
             <Badge variant="info" className="hidden gap-1 sm:inline-flex">
               <Zap className="h-3 w-3" /> 3 挖掘 + 2 基线 · 双口径
             </Badge>
-            <Button variant="ghost" size="icon"><Bell className="h-4 w-4" /></Button>
-            <Button variant="ghost" size="icon"><CircleHelp className="h-4 w-4" /></Button>
+            <div className="relative">
+              <Button
+                variant="ghost" size="icon" onClick={() => setNotifOpen((v) => !v)}
+                aria-label={alertCount ? `任务提醒（${alertCount} 条）` : "任务提醒"}
+                aria-expanded={notifOpen}
+              >
+                <Bell className="h-4 w-4" />
+                {alertCount > 0 && (
+                  <span className="absolute right-1.5 top-1.5 flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-sky-400 opacity-60" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-sky-500" />
+                  </span>
+                )}
+              </Button>
+              {notifOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} aria-hidden="true" />
+                  <div className="absolute right-0 top-11 z-50 w-80 rounded-lg border bg-card p-2 shadow-lg" role="dialog" aria-label="任务提醒">
+                    <div className="flex items-center justify-between px-2 py-1.5">
+                      <span className="text-xs font-semibold">任务提醒</span>
+                      <button onClick={refreshTasks} className="rounded p-1 text-muted-foreground hover:bg-muted" aria-label="刷新任务">
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {tasks.length === 0 ? (
+                      <p className="px-2 py-6 text-center text-xs text-muted-foreground">暂无任务记录</p>
+                    ) : (
+                      <div className="max-h-72 space-y-1 overflow-y-auto">
+                        {tasks.slice(0, 6).map((t) => (
+                          <button
+                            key={t.id}
+                            onClick={() => { setNotifOpen(false); nav("/mining") }}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-muted"
+                          >
+                            <span className={cn(
+                              "h-1.5 w-1.5 shrink-0 rounded-full",
+                              t.status === "running" ? "bg-sky-500" :
+                              t.status === "failed" ? "bg-red-500" :
+                              t.status === "queued" ? "bg-amber-500" : "bg-muted-foreground/40"
+                            )} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-xs font-medium">{t.method_name}</span>
+                              <span className="block truncate font-mono text-[10px] text-muted-foreground">{t.id}</span>
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {t.status === "running" || t.status === "queued" ? `${t.progress ?? 0}%` : t.status}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      onClick={() => { setNotifOpen(false); nav("/mining") }}
+                      className="mt-1 w-full rounded-md border py-1.5 text-xs text-muted-foreground hover:bg-muted"
+                    >
+                      前往任务监控
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+            <Button variant="ghost" size="icon" onClick={() => setHelpOpen(true)} aria-label="快捷键与帮助" title="快捷键与帮助">
+              <CircleHelp className="h-4 w-4" />
+            </Button>
           </div>
         </header>
 
@@ -204,6 +331,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="mx-auto w-full max-w-[1500px] p-4 md:p-6">{children}</div>
         </main>
       </div>
+
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base"><Keyboard className="h-4 w-4" /> 快捷键与操作提示</DialogTitle>
+            <DialogDescription>常用操作可脱离鼠标完成，表单内容在页面切换后仍会保留。</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-xs">
+            {[
+              ["⌘K / Ctrl+K", "打开命令面板：搜索页面、算子、字段与示例表达式"],
+              ["↑ / ↓ / Enter", "在命令面板中选择并确认"],
+              ["⌘Enter / Ctrl+Enter", "在表达式页运行评估、回测页运行回测"],
+              ["Esc", "关闭弹窗、命令面板或移动端导航抽屉"],
+              ["点击算子 / 字段", "在表达式实验室中光标处插入，或从命令面板直接带入"],
+            ].map(([key, desc]) => (
+              <div key={key} className="flex items-start gap-3 rounded-md border p-2">
+                <kbd className="shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px]">{key}</kbd>
+                <span className="text-muted-foreground">{desc}</span>
+              </div>
+            ))}
+            <p className="pt-2 text-[11px] leading-relaxed text-muted-foreground">
+              侧边栏按「数据 → 配置 → 挖掘 → 产出 → 评估 → 回测 → 对比」闭环排列；右上角铃铛可查看训练任务动态。
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <ToastViewport />
     </div>
   )
 }

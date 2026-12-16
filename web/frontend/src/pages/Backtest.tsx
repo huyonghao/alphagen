@@ -10,6 +10,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { api, type Catalog } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
+import { toast } from "@/components/Toast"
 import { pnlColorHex } from "@/lib/utils"
 
 export default function Backtest() {
@@ -39,7 +40,16 @@ export default function Backtest() {
 
   async function run() {
     setBusy(true)
-    try { setResult(await api.backtest({ expression: expr, data: dataFile, params })) } finally { setBusy(false) }
+    try {
+      const r = await api.backtest({ expression: expr, data: dataFile, params })
+      setResult(r)
+      if (r?.ok) toast.success("回测完成", `夏普 ${r.metrics?.sharpe ?? "—"} · 累计收益 ${r.metrics?.total_return !== undefined ? `${(r.metrics.total_return * 100).toFixed(1)}%` : "—"}`)
+      else toast.error("回测失败", r?.error || "后端返回 ok=false")
+    } catch (e: any) {
+      const msg = e?.message || String(e)
+      setResult({ ok: false, error: msg })
+      toast.error("回测请求失败", msg)
+    } finally { setBusy(false) }
   }
 
   const m = result?.metrics
@@ -54,7 +64,15 @@ export default function Backtest() {
           <CardContent className="space-y-4">
             <div>
               <Label className="text-xs">信号表达式（空=默认动量因子）</Label>
-              <Textarea className="mt-1.5 min-h-[64px] text-xs" value={expr} onChange={(e) => setExpr(e.target.value)} />
+              <Textarea
+                className="mt-1.5 min-h-[64px] text-xs"
+                value={expr}
+                onChange={(e) => setExpr(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run() }
+                }}
+                aria-label="信号表达式"
+              />
             </div>
             <div>
               <Label className="text-xs">回测数据</Label>

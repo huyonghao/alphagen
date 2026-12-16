@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useLocation, useNavigate } from "react-router-dom"
 import {
   Braces, Play, Check, X, Loader2, Copy, Wand2, Info,
   TrendingUp, Activity, Sigma,
@@ -17,6 +18,7 @@ import { Separator } from "@/components/ui/separator"
 import { cn } from "@/lib/utils"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
+import { toast } from "@/components/Toast"
 
 const OP_COLORS: Record<string, string> = {
   unary: "#7c3aed", binary: "#2563eb", rolling: "#0891b2", pair_rolling: "#ea580c",
@@ -26,6 +28,8 @@ const OP_LABELS: Record<string, string> = {
 }
 
 export default function Expression() {
+  const location = useLocation()
+  const nav = useNavigate()
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [expr, setExpr] = React.useState("Sub(Div(Ref($close,20),$close),1)")
   const [evalCfg, setEvalCfg] = React.useState<Record<string, any>>({})
@@ -50,9 +54,29 @@ export default function Expression() {
     setExpr((e) => e + (e.trim() ? " " : "") + t)
   }
 
+  // 支持从命令面板 / 其它页面带入表达式或追加算子、字段
+  React.useEffect(() => {
+    const st = location.state as { append?: string; expression?: string } | null
+    if (!st) return
+    if (typeof st.expression === "string" && st.expression) {
+      setExpr(st.expression)
+      setParseState(null)
+      setResult(null)
+    } else if (typeof st.append === "string" && st.append) {
+      setExpr((e) => e + (e.trim() ? " " : "") + st.append)
+    }
+    nav(location.pathname, { replace: true, state: null })
+  }, [location.state, location.pathname, nav])
+
   async function validate() {
-    const d = await api.parse(expr)
-    setParseState({ ok: d.ok, msg: d.ok ? `合法：${d.expression}` : d.error })
+    try {
+      const d = await api.parse(expr)
+      setParseState({ ok: d.ok, msg: d.ok ? `合法：${d.expression}` : d.error })
+    } catch (e: any) {
+      const msg = e?.message || String(e)
+      setParseState({ ok: false, msg })
+      toast.error("语法校验失败", msg)
+    }
   }
 
   async function evaluate() {
@@ -60,7 +84,7 @@ export default function Expression() {
     try {
       const v = await api.parse(expr)
       setParseState({ ok: v.ok, msg: v.ok ? `合法：${v.expression}` : v.error })
-      if (!v.ok) return
+      if (!v.ok) { toast.error("表达式语法不合法", v.error); return }
       const r = await api.evaluate({
         expression: expr,
         data: dataFile,
@@ -70,6 +94,12 @@ export default function Expression() {
         train_end: String(evalCfg.train_end ?? ""),
       })
       setResult(r)
+      if (r?.ok) toast.success("评估完成", `IC ${r.ic ?? "—"} · RankIC ${r.rank_ic ?? "—"}`)
+      else toast.error("评估失败", r?.error || "后端返回 ok=false")
+    } catch (e: any) {
+      const msg = e?.message || String(e)
+      setResult({ ok: false, error: msg })
+      toast.error("评估请求失败", msg)
     } finally {
       setEvaluating(false)
     }
@@ -170,8 +200,12 @@ export default function Expression() {
             <Textarea
               value={expr}
               onChange={(e) => { setExpr(e.target.value); setParseState(null) }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); evaluate() }
+              }}
               className="min-h-[90px] text-sm"
               placeholder="例如：Sub(Div(Ref($close,20),$close),1)"
+              aria-label="Alpha 表达式"
             />
             <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/20 p-2.5">
               {(catalog?.evaluate_params || []).map((p) => (

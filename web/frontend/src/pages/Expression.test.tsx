@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor, fireEvent } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
 import Expression from "./Expression"
 import { api } from "@/lib/api"
 
@@ -39,7 +40,7 @@ describe("Expression 页面", () => {
   })
 
   it("评价参数由 catalog 动态渲染并透传到后端，展示完整输出", async () => {
-    render(<Expression />)
+    render(<MemoryRouter><Expression /></MemoryRouter>)
     await waitFor(() => expect(screen.getByText("预测周期(根K线)")).toBeInTheDocument())
     expect(screen.getByText("IC 平滑周期")).toBeInTheDocument()
     expect(screen.getByText("评价截止日")).toBeInTheDocument()
