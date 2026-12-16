@@ -274,3 +274,39 @@ def test_fuyao_http_response_size_cap(monkeypatch):
         lambda *a, **k: FakeResp(b'{"code":0,"data":{"ok":1}}'),
     )
     assert F._http_get("https://example.invalid/x", {}, 5)["data"]["ok"] == 1
+
+
+def test_backtest_params_validated_against_catalog():
+    """回测参数经 catalog 边界校验：越界/非法枚举被 ok:false 拒绝，未知键兼容。"""
+    base = {"open_cost": 0.0015, "z_clip": 3.0, "ann": 252, "n_trials": 1}
+    # 合法
+    ok = client.post("/api/backtest/run", json={"params": base, "data": ""}).json()
+    assert ok["ok"] is True
+    # 越界数值 / 非数字 / 非法枚举 / 非整数
+    for bad in (
+        {"ann": 0}, {"ann": 99999}, {"capital": -1}, {"z_clip": "abc"},
+        {"cost_model": "nope"}, {"z_window": 3.5},
+    ):
+        r = client.post("/api/backtest/run", json={"params": {**base, **bad}, "data": ""}).json()
+        assert r["ok"] is False, bad
+    # 未知键不误伤
+    r = client.post("/api/backtest/run", json={
+        "params": {**base, "future_option": 123}, "data": "",
+    }).json()
+    assert r["ok"] is True
+
+
+def test_execution_config_validated_against_catalog():
+    """撮合配置经 catalog 边界校验，非法参与率/冲击系数被 400 拒绝。"""
+    bars = [
+        {"date": f"2024-01-{i+1:02d}", "symbol": "X", "open": 10.0,
+         "high": 11.0, "low": 9.0, "close": 10.5, "volume": 1000.0}
+        for i in range(10)
+    ]
+    orders = [{"date": "2024-01-02", "symbol": "X", "side": "buy", "quantity": 100}]
+    payload = {"bars": bars, "orders": orders, "config": {"participation_rate": 0.2, "slippage_bps": 2.0}}
+    assert client.post("/api/execution/simulate", json=payload).status_code == 200
+    for bad in ({"participation_rate": -1}, {"participation_rate": 5}, {"slippage_bps": "x"},
+                {"impact_eta": "abc"}, {"allow_partial": "maybe"}):
+        r = client.post("/api/execution/simulate", json={**payload, "config": bad})
+        assert r.status_code == 400, (bad, r.text)

@@ -325,6 +325,66 @@ def _fmt_num(x, nd=4):
         return None
 
 
+class _ParamValidationError(ValueError):
+    """catalog 参数校验失败。作为 ValueError 子类，沿用各接口既有的错误处理路径。"""
+
+
+def _coerce_params_against_catalog(
+    values: Any, defs: List[Dict[str, Any]], *, label: str = "参数"
+) -> Dict[str, Any]:
+    """按 catalog 参数声明（单一事实源）在服务端强制转换并校验边界。
+
+    前端滑块/下拉约束可被直接 API 调用绕过，这里用同一份 defs 做 type/min/max/options
+    校验：未知键忽略（向后兼容），已知键非法一律 400。返回仅含合法已知键的规整字典。
+    """
+    import math
+    raw: Dict[str, Any] = values if isinstance(values, dict) else {}
+    out: Dict[str, Any] = {}
+    by_key = {d.get("key"): d for d in defs if isinstance(d, dict) and d.get("key")}
+    for key, value in raw.items():
+        d = by_key.get(key)
+        if d is None:
+            continue  # 未知键忽略，不因前后端版本差异误伤
+        ptype = str(d.get("type", ""))
+        if ptype in ("int", "float"):
+            if isinstance(value, bool):
+                raise _ParamValidationError(f"{label} {key} 需为数字")
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                raise _ParamValidationError(f"{label} {key} 需为数字")
+            if not math.isfinite(num):
+                raise _ParamValidationError(f"{label} {key} 需为有限数值")
+            if ptype == "int":
+                if not num.is_integer():
+                    raise _ParamValidationError(f"{label} {key} 需为整数")
+                num = int(num)
+            if d.get("min") is not None and num < d["min"]:
+                raise _ParamValidationError(f"{label} {key} 不能小于 {d['min']}")
+            if d.get("max") is not None and num > d["max"]:
+                raise _ParamValidationError(f"{label} {key} 不能大于 {d['max']}")
+            out[key] = num
+        elif ptype == "bool":
+            if isinstance(value, str):
+                low = value.strip().lower()
+                if low in ("true", "1", "yes", "on"):
+                    out[key] = True
+                elif low in ("false", "0", "no", "off"):
+                    out[key] = False
+                else:
+                    raise _ParamValidationError(f"{label} {key} 需为布尔值")
+            else:
+                out[key] = bool(value)
+        elif ptype == "select":
+            options = d.get("options") or []
+            if options and value not in options:
+                raise _ParamValidationError(f"{label} {key} 只能是: {', '.join(map(str, options))}")
+            out[key] = value
+        else:
+            out[key] = value
+    return out
+
+
 def _causal_signal_position(sig, *, z_mode: str = "expanding", z_window: int = 60,
                             z_clip: float = 3.0, signal_lag: int = 1):
     """把原始因子信号转成因果、可滞后的仓位序列。
@@ -1435,6 +1495,8 @@ def backtest_run(req: BacktestRequest):
 def _run_backtest_impl(req: BacktestRequest):
     tracer = StageTracer()
     try:
+        # 服务端按 catalog 声明校验回测参数，防止绕过前端滑块注入极端值
+        params = _coerce_params_against_catalog(req.params, CATALOG["backtest_params"], label="回测参数")
         import numpy as np
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
@@ -1464,22 +1526,22 @@ def _run_backtest_impl(req: BacktestRequest):
         sig, ret = sig[:n], ret[:n]
         # 信号→仓位：只用截至当日的统计量做因果标准化（避免全样本均值/方差引入前视），
         # 再截断到 [-z_clip,z_clip] 并 tanh 映射为 [-1,1]；可配置信号滞后防止同日执行偏差。
-        z_clip = float(req.params.get("z_clip", 3.0))
-        z_mode = str(req.params.get("z_mode", "expanding") or "expanding").lower()
-        z_window = int(req.params.get("z_window", 60) or 60)
-        signal_lag = max(0, int(req.params.get("signal_lag", 1) or 0))
+        z_clip = float(params.get("z_clip", 3.0))
+        z_mode = str(params.get("z_mode", "expanding") or "expanding").lower()
+        z_window = int(params.get("z_window", 60) or 60)
+        signal_lag = max(0, int(params.get("signal_lag", 1) or 0))
         pos = _causal_signal_position(sig, z_mode=z_mode, z_window=z_window,
                                       z_clip=z_clip, signal_lag=signal_lag)
         ret = np.nan_to_num(ret)
         tracer.mark("signal_to_position",
                     f"z_clip={z_clip} z_mode={z_mode} z_window={z_window} lag={signal_lag} n={n}")
 
-        open_cost = float(req.params.get("open_cost", 0.0015))
-        close_cost = float(req.params.get("close_cost", 0.0015))
-        cost_model = str(req.params.get("cost_model", "flat") or "flat")
-        market = str(req.params.get("market", "CN") or "CN")
-        slippage_bps = float(req.params.get("slippage_bps", 0.0) or 0.0)
-        capital = float(req.params.get("capital", 1000000.0) or 1000000.0)
+        open_cost = float(params.get("open_cost", 0.0015))
+        close_cost = float(params.get("close_cost", 0.0015))
+        cost_model = str(params.get("cost_model", "flat") or "flat")
+        market = str(params.get("market", "CN") or "CN")
+        slippage_bps = float(params.get("slippage_bps", 0.0) or 0.0)
+        capital = float(params.get("capital", 1000000.0) or 1000000.0)
         if capital <= 0:
             raise ValueError("capital 必须为正数")
         turnover = np.abs(np.diff(np.concatenate([[0], pos])))
@@ -1525,7 +1587,7 @@ def _run_backtest_impl(req: BacktestRequest):
         equity = np.cumprod(1 + strat_ret)
         bench = np.cumprod(1 + ret)
         # 指标
-        ann = int(req.params.get("ann", 252))
+        ann = int(params.get("ann", 252))
         sharpe = float(np.mean(strat_ret) / (np.std(strat_ret) + 1e-9) * ann ** 0.5)
         total_return = float(equity[-1] - 1)
         # 负数的小数幂会产生复数（如 -0.05 ** 0.21），float() 抛 TypeError。
@@ -1554,7 +1616,7 @@ def _run_backtest_impl(req: BacktestRequest):
         try:
             robustness = deflated_sharpe_ratio(
                 _sr * ann ** 0.5, max(len(strat_ret), 2),
-                int(req.params.get("n_trials", 1)), _skew, _kurt, ann,
+                int(params.get("n_trials", 1)), _skew, _kurt, ann,
             )
         except Exception:
             robustness = None
@@ -1745,6 +1807,11 @@ def execution_calibrate(req: ImpactCalibrateRequest):
 def execution_simulate(req: ExecutionSimulateRequest):
     import pandas as pd
     from single_asset.execution import simulate_execution
+    # 服务端按 catalog 声明校验撮合配置，防止绕过前端注入非法参与率/冲击系数
+    try:
+        config = _coerce_params_against_catalog(req.config, CATALOG["execution_params"], label="撮合参数")
+    except _ParamValidationError as ex:
+        raise HTTPException(400, str(ex))
     try:
         if req.bars:
             bars = pd.DataFrame(req.bars)
@@ -1765,7 +1832,7 @@ def execution_simulate(req: ExecutionSimulateRequest):
                 "side": "buy",
                 "quantity": 100,
             }]
-        result = simulate_execution(orders, bars, config=req.config, impact_params=req.impact_params)
+        result = simulate_execution(orders, bars, config=config, impact_params=req.impact_params)
         return {"ok": True, "result": result}
     except HTTPException:
         raise

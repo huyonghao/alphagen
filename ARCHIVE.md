@@ -955,3 +955,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **标定异常兜底**：`/api/execution/calibrate` 在 `ValueError` 之外补充通用异常兜底（畸形成交明细返回 400 而非 500），并显式透传 HTTPException。
 - **前端轮询可见性**：新增 `isPageVisible()`（SSR/测试无 document 视为可见），AppShell、Mining、Overview 的定时轮询在页面隐藏时跳过，监听 `visibilitychange` 在重新可见时补刷一次；通过工具函数单测守护。
 - **测试**：新增后端 3 项（训练错误脱敏快照+落盘、标定畸形输入 400、fuyao 响应上限）、前端 2 项（页面可见性判断）；后端 460 项、前端 104 项全通过，typecheck 与 build 通过。
+
+
+### 18.17 catalog 驱动的服务端参数校验（第 2 轮循环）
+
+- **单一事实源校验**：新增 `_coerce_params_against_catalog(values, defs)`，用 catalog 的 type/min/max/options 在服务端强制转换并校验参数；`_ParamValidationError`（ValueError 子类）沿用各接口既有错误处理路径，未知键忽略保持向后兼容。
+- **回测**：`/api/backtest/run` 的 `params` 按 `BACKTEST_PARAMS` 校验（capital>0、ann∈[52,365]、z_clip∈[1,6]、cost_model 枚举、z_window 整数等）；非法值走 ok:false，表达式算子白名单仍 400。
+- **撮合**：`/api/execution/simulate` 的 `config` 按 `EXECUTION_PARAMS` 校验，非法参与率/滑点/冲击系数/布尔返回 400。
+- **测试**：新增 2 项（回测参数越界/枚举/未知键、撮合配置非法值），后端 462 项、前端 104 项全通过，typecheck 与 build 通过。

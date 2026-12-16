@@ -112,6 +112,7 @@ fuyao 行情覆盖（`/api/data/fuyao/fetch`，参数全部由 catalog 驱动前
 - **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。
 - **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验；接口、任务命令与实验清单均把服务器绝对路径收敛为逻辑/相对路径。表达式评价、回测、稳健性、撮合模拟、数据校验/预览/治理/生成等重计算接口统一受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，HTTP 请求饱和时返回 429，队列任务可等待最多 30 秒名额；只读数据按 mtime 做 LRU 缓存。
 - **输入与资源边界**：fuyao 上游响应分块读取并限制 16MB 上限（`fuyao.MAX_RESPONSE_BYTES`，防超大响应 OOM）；Web 表达式默认 2000 字符安全上限（`ALPHAGEN_MAX_EXPRESSION_CHARS`），`OPERATORS` 配置同时作为 Web 表达式解析/评价的算子白名单；上传单文件 50MB 且与生成/治理/fuyao 下载共享目录总配额 `ALPHAGEN_MAX_UPLOAD_STORAGE_MB`（默认 1024MB）限制，所有数据落盘统一唯一临时名 + 原子替换；数据列表与路径解析过滤隐藏文件及 `__uploading__*` 临时文件；JSON 请求体上限 `ALPHAGEN_MAX_BODY_BYTES`（默认 16MB）；预览 `rows` 与队列 `limit` 有界；写操作可按来源限流（`ALPHAGEN_RATE_LIMIT_PER_MIN`，默认关闭）。
+- **参数服务端校验**：回测 `params` 与撮合 `config` 在服务端用 catalog 声明（单一事实源）做 type/min/max/枚举校验与强转，防止绕过前端滑块直接调 API 注入极值；未知键向后兼容忽略。算子白名单/表达式长度仍按既有 400 口径返回。
 - **错误与任务健壮性**：训练任务失败摘要在对外快照与落盘 JSON 中统一脱敏（子进程 stderr 的绝对路径不进入接口/磁盘）；撮合冲击标定对畸形输入统一返回 400 而非 500；前端轮询（任务/详情列表）在页面隐藏时暂停、重新可见时补刷，减少公网多标签空跑请求。
 - **并发存储**：知识库使用进程内单例 + 唯一临时文件原子写；市场规则覆盖表加锁并在写盘失败时回滚内存；队列大结果落盘只保留摘要（内存保留完整值），任务错误默认脱敏（无堆栈/绝对路径，`ALPHAGEN_DEBUG=1` 才附带堆栈），队列稳健性任务复用 HTTP 请求模型校验；实验清单按文件指纹缓存扫描结果；列表接口均有 limit 上限且训练任务摘要不含 `result`。
 - **回测口径**：单标的为信号 → **因果**标准化（expanding/rolling 仅用历史统计量）→ 可选信号滞后（默认 1 日）→ tanh 仓位 → 双边成本 → 净值的简化回测；`signal_meta` 随响应返回口径声明；横截面为等权组合。`trade_metrics` 由 `single_asset/trade_metrics.py` 统一计算，无真实值时显示「—」不编造。
@@ -145,7 +146,7 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 ## 测试
 
 ```bash
-PYTHONPATH=. python -m pytest tests/ -q      # 后端 460 项
+PYTHONPATH=. python -m pytest tests/ -q      # 后端 462 项
 cd web/frontend && pnpm test                 # 前端 104 项（vitest，19 个测试文件）
 cd web/frontend && pnpm run typecheck        # 仅类型检查（tsc -b）
 cd web/frontend && pnpm run build            # 类型检查 + 生产构建
