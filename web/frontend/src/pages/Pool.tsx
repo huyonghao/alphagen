@@ -1,4 +1,5 @@
 import * as React from "react"
+import { useNavigate } from "react-router-dom"
 import { Layers3, Trophy, Activity, RefreshCw, ChevronRight, TrendingUp, TrendingDown } from "lucide-react"
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
@@ -7,26 +8,41 @@ import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
+import { toast } from "@/components/Toast"
 import { pnlColorClass } from "@/lib/utils"
 
 export default function Pool() {
+  const nav = useNavigate()
   const [pools, setPools] = React.useState<any[]>([])
   const [selected, setSelected] = React.useState<string>("")
   const [detail, setDetail] = React.useState<any>(null)
   const [loading, setLoading] = React.useState(false)
+  const [listLoading, setListLoading] = React.useState(true)
+  const [listError, setListError] = React.useState("")
 
   const load = React.useCallback(() => {
+    setListLoading(true)
+    setListError("")
     api.poolList().then((d) => {
-      setPools(d.items || [])
-      if (!selected && d.items?.length) setSelected(d.items[0].path)
-    }).catch(() => {})
-  }, [selected])
-  React.useEffect(() => { load() }, [])
+      const list = d.items || []
+      setPools(list)
+      setSelected((cur) => (cur && list.some((x: any) => x.path === cur) ? cur : (list[0]?.path || "")))
+    }).catch((e) => {
+      const msg = e?.message || "因子池列表加载失败"
+      setListError(msg)
+      toast.error("因子池列表加载失败", msg)
+    }).finally(() => setListLoading(false))
+  }, [])
+  React.useEffect(() => { load() }, [load])
 
   React.useEffect(() => {
-    if (!selected) return
+    if (!selected) { setDetail(null); return }
     setLoading(true)
-    api.poolDetail(selected).then(setDetail).finally(() => setLoading(false))
+    setDetail(null)
+    api.poolDetail(selected)
+      .then(setDetail)
+      .catch((e) => toast.error("因子池详情加载失败", e?.message || String(e)))
+      .finally(() => setLoading(false))
   }, [selected])
 
   const weightData = React.useMemo(
@@ -76,10 +92,30 @@ export default function Pool() {
         <Card className="lg:col-span-3">
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-base">已保存因子池</CardTitle>
-            <Button variant="ghost" size="icon" onClick={load}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="icon" onClick={load} aria-label="刷新因子池列表" title="刷新"><RefreshCw className="h-4 w-4" /></Button>
           </CardHeader>
           <CardContent>
             <div className="space-y-1.5">
+              {listLoading && pools.length === 0 && (
+                <div className="space-y-1.5">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <div key={i} className="h-16 animate-pulse rounded-md border bg-muted/40" />
+                  ))}
+                </div>
+              )}
+              {listError && (
+                <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-2 text-[11px] text-red-700">
+                  <p>{listError}</p>
+                  <Button size="sm" variant="outline" onClick={load}>重试</Button>
+                </div>
+              )}
+              {!listLoading && !listError && pools.length === 0 && (
+                <div className="rounded-md border border-dashed p-4 text-center">
+                  <p className="text-xs font-medium">还没有因子池</p>
+                  <p className="mt-1 text-[10px] text-muted-foreground">先运行一次因子挖掘或基线任务</p>
+                  <Button size="sm" className="mt-3" onClick={() => nav("/mining")}>去因子挖掘</Button>
+                </div>
+              )}
               {pools.map((p) => (
                 <button key={p.path} onClick={() => setSelected(p.path)} className={`flex w-full items-center gap-2 rounded-md border p-2.5 text-left hover:bg-muted/50 ${selected === p.path ? "border-primary/40 bg-primary/5" : ""}`}>
                   <div className="min-w-0 flex-1">

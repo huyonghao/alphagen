@@ -5,6 +5,8 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
+import { Button } from "@/components/ui/button"
+import { toast } from "@/components/Toast"
 import { JsonBlock } from "@/components/ParamControls"
 import { pnlColorClass, pnlColorHex } from "@/lib/utils"
 
@@ -19,7 +21,18 @@ const METHOD_META: Record<string, { full: string; desc: string; pros: string; co
 export default function Compare() {
   const [data, setData] = React.useState<any[]>([])
   const [note, setNote] = React.useState("")
-  React.useEffect(() => { api.compare().then((d) => { setData(d.items || []); setNote(d.note) }).catch(() => {}) }, [])
+  const [loading, setLoading] = React.useState(true)
+  const [error, setError] = React.useState("")
+
+  const load = React.useCallback(() => {
+    setLoading(true)
+    setError("")
+    api.compare()
+      .then((d) => { setData(d.items || []); setNote(d.note) })
+      .catch((e) => { const msg = e?.message || "方法对比加载失败"; setError(msg); toast.error("方法对比加载失败", msg) })
+      .finally(() => setLoading(false))
+  }, [])
+  React.useEffect(() => { load() }, [load])
   // Naive 恒定信号 IC/RankIC 恒为 0，画进对比柱图会被误读为「表现最差」；其价值在收益/回撤，见特性卡片与说明。
   const chartData = data.filter((d) => d.tag !== "naive")
   const lgbm = data.find((d) => d.tag === "alpha158_lgbm")
@@ -28,7 +41,8 @@ export default function Compare() {
     <div className="space-y-4">
       <div className="flex items-start gap-2 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
         <Info className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>{note || "加载中…"}</span>
+        <span className="flex-1">{error ? `加载失败：${error}` : note || (loading ? "加载中…" : "—")}</span>
+        {error && <Button size="sm" variant="outline" onClick={load}>重试</Button>}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">

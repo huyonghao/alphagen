@@ -14,6 +14,8 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
 import { api, type Catalog, type MethodDef } from "@/lib/api"
 import { ParamControl, JsonBlock } from "@/components/ParamControls"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { toast } from "@/components/Toast"
 
 const STATUS: Record<string, { label: string; variant: any }> = {
   done: { label: "已完成", variant: "success" },
@@ -36,23 +38,46 @@ export default function Mining() {
   const [copied, setCopied] = React.useState(false)
   const [dataFiles, setDataFiles] = React.useState<string[]>([])
   const [showAdvanced, setShowAdvanced] = React.useState(false)
+  const [confirmStop, setConfirmStop] = React.useState(false)
+  const prevStatusRef = React.useRef<string | null>(null)
 
   const method = catalog?.methods.find((m) => m.key === methodKey)
 
   React.useEffect(() => {
-    api.catalog().then((c) => { setCatalog(c); initValues(c.methods[0]) }).catch(() => {})
+    api.catalog().then((c) => { setCatalog(c); initValues(c.methods[0]) }).catch((e) => toast.error("目录加载失败", e?.message))
     refreshTasks()
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
 
-  // 轮询活动任务
+  // 轮询活动任务：仅在运行中/排队中持续轮询，结束后停止并提示
   React.useEffect(() => {
     if (!activeTask) return
-    const poll = () => api.trainStatus(activeTask).then(setTaskDetail).catch(() => {})
+    let stopped = false
+    const poll = () => api.trainStatus(activeTask).then((d) => {
+      if (stopped) return
+      setTaskDetail(d)
+      const prev = prevStatusRef.current
+      if (prev && (prev === "running" || prev === "queued") && !["running", "queued"].includes(d.status)) {
+        if (d.status === "done") toast.success("训练任务已完成", `${d.method_name || d.method || ""} · 可前往因子池查看产出`)
+        else if (d.status === "failed") toast.error("训练任务失败", d.error || "请查看日志")
+        else if (d.status === "stopped") toast.info("训练任务已停止")
+        refreshTasks()
+      }
+      prevStatusRef.current = d.status
+    }).catch(() => {})
     poll()
+    const terminal = taskDetail && !["running", "queued"].includes(taskDetail.status)
+    if (terminal) return () => { stopped = true }
     const id = setInterval(poll, 1500)
-    return () => clearInterval(id)
-  }, [activeTask])
+    return () => { stopped = true; clearInterval(id) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTask, taskDetail?.status])
+
+  function selectTask(id: string) {
+    prevStatusRef.current = null
+    setTaskDetail(null)
+    setActiveTask(id)
+  }
 
   function initValues(m: MethodDef) {
     const v: Record<string, any> = {}
@@ -75,8 +100,12 @@ export default function Mining() {
   }
 
   async function dryRun() {
-    const d = await api.trainStart({ method: methodKey, params: values, dry_run: true })
-    setCommand(d.command)
+    try {
+      const d = await api.trainStart({ method: methodKey, params: values, dry_run: true })
+      setCommand(d.command)
+    } catch (e: any) {
+      toast.error("预览命令失败", e?.message || String(e))
+    }
   }
 
   async function start() {
@@ -84,24 +113,36 @@ export default function Mining() {
     try {
       const d = await api.trainStart({ method: methodKey, params: values, dry_run: false })
       setCommand(d.command)
+      prevStatusRef.current = null
+      setTaskDetail(null)
       setActiveTask(d.task_id)
       refreshTasks()
+      toast.success("训练任务已启动", d.task_id)
+    } catch (e: any) {
+      toast.error("启动训练失败", e?.message || String(e))
     } finally {
       setStarting(false)
     }
   }
 
   async function stop(id: string) {
-    await api.trainStop(id)
-    refreshTasks()
-    if (activeTask === id) {
-      const d = await api.trainStatus(id); setTaskDetail(d)
+    try {
+      await api.trainStop(id)
+      setConfirmStop(false)
+      refreshTasks()
+      if (activeTask === id) {
+        const d = await api.trainStatus(id); setTaskDetail(d)
+      }
+      toast.info("已发送停止指令", id)
+    } catch (e: any) {
+      toast.error("停止任务失败", e?.message || String(e))
     }
   }
 
   function copy(cmd: string) {
     navigator.clipboard?.writeText(cmd)
     setCopied(true)
+    toast.success("命令已复制")
     setTimeout(() => setCopied(false), 1500)
   }
 
@@ -224,7 +265,7 @@ export default function Mining() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle className="text-base">任务监控</CardTitle>
-            <Button variant="ghost" size="icon" onClick={refreshTasks}><RefreshCw className="h-4 w-4" /></Button>
+            <Button variant="ghost" size="icon" onClick={refreshTasks} aria-label="刷新任务列表" title="刷新任务列表"><RefreshCw className="h-4 w-4" /></Button>
           </CardHeader>
           <CardContent className="space-y-3">
             {activeTask && taskDetail && (
@@ -242,7 +283,7 @@ export default function Mining() {
                 </div>
                 <div className="mt-3 flex gap-2">
                   {(taskDetail.status === "running" || taskDetail.status === "queued") && (
-                    <Button size="sm" variant="destructive" onClick={() => stop(activeTask)}><Square className="h-3.5 w-3.5" /> 停止</Button>
+                    <Button size="sm" variant="destructive" onClick={() => setConfirmStop(true)}><Square className="h-3.5 w-3.5" /> 停止</Button>
                   )}
                 </div>
                 <LogViewer detail={taskDetail} />
@@ -256,7 +297,7 @@ export default function Mining() {
               {tasks.map((t) => (
                 <button
                   key={t.id}
-                  onClick={() => setActiveTask(t.id)}
+                  onClick={() => selectTask(t.id)}
                   className={cn("flex w-full items-center gap-2 rounded-lg border p-2.5 text-left hover:bg-muted/50", activeTask === t.id && "border-primary/40")}
                 >
                   <Badge variant={STATUS[t.status]?.variant} className="shrink-0">{STATUS[t.status]?.label}</Badge>
@@ -271,6 +312,15 @@ export default function Mining() {
           </CardContent>
         </Card>
       </div>
+      <ConfirmDialog
+        open={confirmStop}
+        title="停止训练任务"
+        description={`确定停止任务 ${activeTask || ""}？已产生的日志与中间产物会保留，但本次训练不会产出最终因子池。`}
+        confirmLabel="确认停止"
+        destructive
+        onCancel={() => setConfirmStop(false)}
+        onConfirm={async () => { if (activeTask) await stop(activeTask) }}
+      />
     </div>
   )
 }

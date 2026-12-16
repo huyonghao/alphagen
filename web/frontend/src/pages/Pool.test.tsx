@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
 import Pool from "./Pool"
 import { api } from "@/lib/api"
 
@@ -21,7 +22,7 @@ describe("Pool 页面", () => {
   })
 
   it("展示后端 trade_metrics 全部字段与完整输出 JSON", async () => {
-    render(<Pool />)
+    render(<MemoryRouter><Pool /></MemoryRouter>)
     await waitFor(() => expect(api.poolDetail).toHaveBeenCalled())
     await waitFor(() => expect(screen.getByText("交易指标")).toBeInTheDocument())
     expect(screen.getByText("9.00%")).toBeInTheDocument()

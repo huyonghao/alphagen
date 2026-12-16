@@ -79,16 +79,36 @@ export default function Overview() {
   const [pools, setPools] = React.useState<any[]>([])
   const [equity, setEquity] = React.useState<number[]>([])
   const [dataCount, setDataCount] = React.useState<number>(0)
+  const [loading, setLoading] = React.useState(true)
+  const [loadError, setLoadError] = React.useState("")
+  const [refreshing, setRefreshing] = React.useState(false)
 
-  React.useEffect(() => {
-    api.systemStatus().then(setStatus).catch(() => {})
-    api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
-    api.poolList().then((d) => setPools(d.items || [])).catch(() => {})
-    api.dataList().then((d) => setDataCount((d.items || []).length)).catch(() => {})
-    api.backtest({ expression: "", data: "", params: {} }).then((d) => {
-      if (d.ok) setEquity(d.equity)
-    }).catch(() => {})
+  const refresh = React.useCallback(async () => {
+    setLoadError("")
+    const results = await Promise.allSettled([
+      api.systemStatus().then(setStatus),
+      api.trainList().then((d) => setTasks(d.items || [])),
+      api.poolList().then((d) => setPools(d.items || [])),
+      api.dataList().then((d) => setDataCount((d.items || []).length)),
+      api.backtest({ expression: "", data: "", params: {} }).then((d) => { if (d.ok) setEquity(d.equity) }),
+    ])
+    const failed = results.filter((r) => r.status === "rejected")
+    if (failed.length === results.length) setLoadError("无法连接后端服务，请确认服务已启动")
+    else if (failed.length > 0) setLoadError(`${failed.length} 项数据加载失败，指标可能不完整`)
+    setLoading(false)
   }, [])
+
+  React.useEffect(() => { refresh() }, [refresh])
+
+  // 存在运行中/排队任务时自动轮询，进度条与任务状态实时更新
+  const hasActive = tasks.some((t) => t.status === "running" || t.status === "queued")
+  React.useEffect(() => {
+    if (!hasActive) return
+    const id = window.setInterval(() => {
+      api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
+    }, 3000)
+    return () => window.clearInterval(id)
+  }, [hasActive])
 
   const equityData = React.useMemo(
     () => equity.map((v, i) => ({ day: i, strategy: v })),
@@ -108,7 +128,22 @@ export default function Overview() {
 
   return (
     <div className="space-y-6">
+      {loadError && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <span>{loadError}</span>
+          <Button size="sm" variant="outline" onClick={() => { setRefreshing(true); refresh().finally(() => setRefreshing(false)) }}>
+            {refreshing ? "刷新中…" : "重试"}
+          </Button>
+        </div>
+      )}
       {/* KPI 卡片 */}
+      {loading && !status ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="h-[118px] animate-pulse rounded-xl border bg-muted/40" />
+          ))}
+        </div>
+      ) : (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <KpiCard title="已保存因子池" value={status?.stats?.saved_pools ?? pools.length} trend="含挖掘池与基线产物" icon={Layers3} color="#7c3aed" />
         <KpiCard title="最佳因子池 IC" value={bestIc ? bestIc.toFixed(4) : "—"} trend="样本外 · 仅挖掘池" icon={TrendingUp} color="#2563eb" />
@@ -117,6 +152,7 @@ export default function Overview() {
         <KpiCard title="训练任务" value={tasks.length} trend={`${running} 个运行中`} icon={FlaskConical} color="#0891b2" />
         <KpiCard title="数据集" value={dataCount} trend="本地 OHLCV" icon={Database} color="#ea580c" />
       </div>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-7">
         {/* 净值曲线 */}

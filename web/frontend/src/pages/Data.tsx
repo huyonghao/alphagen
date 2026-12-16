@@ -13,6 +13,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
+import { toast } from "@/components/Toast"
 import { cn } from "@/lib/utils"
 
 type ModeReport = {
@@ -42,6 +43,10 @@ export default function Data() {
   const [validating, setValidating] = React.useState<string>("")
   const [report, setReport] = React.useState<{ name: string; data: ValidateReport } | null>(null)
   const [uploadErr, setUploadErr] = React.useState<string>("")
+  const [dragOver, setDragOver] = React.useState(false)
+  const [listLoading, setListLoading] = React.useState(true)
+  const [listError, setListError] = React.useState("")
+  const [previewLoading, setPreviewLoading] = React.useState(false)
   const fileRef = React.useRef<HTMLInputElement>(null)
   const [fuyao, setFuyao] = React.useState<Record<string, any>>({})
   React.useEffect(() => {
@@ -50,7 +55,14 @@ export default function Data() {
     setFuyao(p)
   }, [catalog])
 
-  const load = React.useCallback(() => api.dataList().then((d) => setItems(d.items || [])).catch(() => {}), [])
+  const load = React.useCallback(() => {
+    setListLoading(true)
+    setListError("")
+    return api.dataList()
+      .then((d) => setItems(d.items || []))
+      .catch((e) => { setListError(e?.message || "数据列表加载失败"); toast.error("数据列表加载失败", e?.message) })
+      .finally(() => setListLoading(false))
+  }, [])
   React.useEffect(() => {
     load()
     api.catalog().then((c) => {
@@ -67,9 +79,11 @@ export default function Data() {
       const d = await api.uploadData(file)
       setReport({ name: d.name, data: d.report })
       load()
+      toast.success("上传成功", `${d.name} 已保存${d.report?.ok ? "，可用于挖掘" : "，但校验未通过，请查看报告"}`)
     } catch (e: any) {
       setUploadErr(e.message || "上传失败")
       if (e.report) setReport({ name: file.name, data: e.report })
+      toast.error("上传失败", e.message || String(e))
     } finally { setBusy(false) }
   }
 
@@ -79,15 +93,24 @@ export default function Data() {
       const d = await api.generateData(gen)
       setReport({ name: d.name, data: d.report })
       load()
+      toast.success("示例数据已生成", d.name)
     } catch (e: any) {
       setUploadErr(e.message || "生成失败")
+      toast.error("生成失败", e.message || String(e))
     } finally { setBusy(false) }
   }
 
   async function showPreview(name: string) {
     setPreviewName(name)
-    const d = await api.dataPreview(name, 40)
-    setPreview(d)
+    setPreviewLoading(true)
+    try {
+      const d = await api.dataPreview(name, 40)
+      setPreview(d)
+    } catch (e: any) {
+      toast.error("预览失败", e?.message || String(e))
+    } finally {
+      setPreviewLoading(false)
+    }
   }
 
   async function validate(name: string) {
@@ -95,8 +118,11 @@ export default function Data() {
     try {
       const d = await api.validateData(name, "auto")
       setReport({ name: d.name, data: d.report })
+      if (d.report?.ok) toast.success("校验通过", `${d.name} 可用口径：${(d.report.usable_modes || []).join(", ") || "—"}`)
+      else toast.error("校验未通过", `${d.name}：${d.report?.summary || "请查看校验报告"}`)
     } catch (e: any) {
       setUploadErr(e.message || "校验失败")
+      toast.error("校验失败", e.message || String(e))
     } finally { setValidating("") }
   }
 
@@ -117,13 +143,24 @@ export default function Data() {
                     <p className="truncate font-mono text-xs font-medium">{it.name}</p>
                     <p className="text-[10px] text-muted-foreground">{it.size_kb} KB · {it.source}</p>
                   </div>
-                  <Button variant="ghost" size="icon" onClick={() => validate(it.name)} title="校验能否挖掘" disabled={validating === it.name}>
+                  <Button variant="ghost" size="icon" onClick={() => validate(it.name)} title="校验能否挖掘" aria-label={`校验 ${it.name}`} disabled={validating === it.name}>
                     {validating === it.name ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
                   </Button>
-                  <Button variant="ghost" size="icon" onClick={() => showPreview(it.name)} title="预览"><Eye className="h-4 w-4" /></Button>
+                  <Button variant="ghost" size="icon" onClick={() => showPreview(it.name)} title="预览" aria-label={`预览 ${it.name}`}><Eye className="h-4 w-4" /></Button>
                 </div>
               ))}
-              {items.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">暂无数据文件</p>}
+              {listLoading && items.length === 0 && (
+                <p className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> 加载数据列表…
+                </p>
+              )}
+              {listError && (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700">
+                  <span>{listError}</span>
+                  <Button size="sm" variant="outline" onClick={load}>重试</Button>
+                </div>
+              )}
+              {!listLoading && !listError && items.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">暂无数据文件</p>}
             </div>
           </CardContent>
         </Card>
@@ -136,11 +173,23 @@ export default function Data() {
           <CardContent>
             <input ref={fileRef} type="file" accept=".csv,.parquet,.pq,.feather,.ft,.gz" className="hidden" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
             <button
+              type="button"
               onClick={() => fileRef.current?.click()}
-              className="flex w-full flex-col items-center gap-2 rounded-lg border-2 border-dashed p-8 text-center transition-colors hover:border-primary/50 hover:bg-muted/30"
+              onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault()
+                setDragOver(false)
+                const f = e.dataTransfer?.files?.[0]
+                if (f) upload(f)
+              }}
+              className={cn(
+                "flex w-full flex-col items-center gap-2 rounded-lg border-2 border-dashed p-8 text-center transition-colors",
+                dragOver ? "border-primary bg-primary/5" : "hover:border-primary/50 hover:bg-muted/30"
+              )}
             >
               {busy ? <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" /> : <Database className="h-6 w-6 text-muted-foreground" />}
-              <p className="text-sm font-medium">{busy ? "处理中…" : "点击选择文件"}</p>
+              <p className="text-sm font-medium">{busy ? "处理中…" : dragOver ? "松开鼠标上传" : "点击选择文件，或将文件拖拽到此处"}</p>
               <p className="text-xs text-muted-foreground">CSV / Parquet / Feather · 列名大小写自动归一</p>
             </button>
             {uploadErr && (
@@ -189,7 +238,7 @@ export default function Data() {
           searchParams={catalog?.fuyao_search_params || []}
           values={fuyao}
           onChange={setFuyao}
-          onFetched={(d) => { setReport({ name: d.name, data: d.report }); load() }}
+          onFetched={(d) => { setReport({ name: d.name, data: d.report }); load(); toast.success("行情拉取成功", d.name) }}
         />
       </div>
 
@@ -203,10 +252,18 @@ export default function Data() {
               <CardTitle className="text-base">数据预览</CardTitle>
               <CardDescription>{preview ? `${previewName} · 共 ${preview.total_rows} 行` : "选择文件查看前几行"}</CardDescription>
             </div>
-            {preview && <Button variant="ghost" size="icon" onClick={() => showPreview(previewName)}><RefreshCw className="h-4 w-4" /></Button>}
+            {preview && (
+              <Button variant="ghost" size="icon" onClick={() => showPreview(previewName)} aria-label="刷新预览" title="刷新预览">
+                <RefreshCw className={cn("h-4 w-4", previewLoading && "animate-spin")} />
+              </Button>
+            )}
           </CardHeader>
           <CardContent>
-            {preview ? (
+            {previewLoading ? (
+              <p className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> 加载预览…
+              </p>
+            ) : preview ? (
               <div className="overflow-auto rounded-lg border">
                 <Table>
                   <TableHeader><TableRow>{preview.columns.map((c: string) => <TableHead key={c} className="whitespace-nowrap">{c}</TableHead>)}</TableRow></TableHeader>

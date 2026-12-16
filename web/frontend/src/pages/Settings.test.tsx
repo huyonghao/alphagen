@@ -27,6 +27,7 @@ describe("Settings 页面", () => {
       config: { MAX_EXPR_LENGTH: 15, TASK_MAX_CONCURRENT: 1, TASK_TIMEOUT_SECONDS: 21600 },
     })
     ;(api.setConfig as any).mockResolvedValue({ ok: true })
+    ;(api.resetConfig as any).mockResolvedValue({ ok: true })
   })
 
   it("分组展示搜索配置与任务资源配置并保存全部字段", async () => {
@@ -41,5 +42,21 @@ describe("Settings 页面", () => {
     await waitFor(() => expect(api.setConfig).toHaveBeenCalledWith(expect.objectContaining({
       TASK_MAX_CONCURRENT: 4, TASK_TIMEOUT_SECONDS: 21600, MAX_EXPR_LENGTH: 15,
     })))
+  })
+
+  it("未修改时禁用保存，修改后提示未保存，重置需二次确认", async () => {
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("TASK_MAX_CONCURRENT")).toBeInTheDocument())
+    const saveBtn = screen.getByText("保存配置").closest("button") as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+    const row = screen.getByText("MAX_EXPR_LENGTH").closest("div")!.parentElement!
+    fireEvent.change(row.querySelector("input") as HTMLInputElement, { target: { value: "16" } })
+    expect(screen.getByText(/有未保存的修改/)).toBeInTheDocument()
+    expect(saveBtn.disabled).toBe(false)
+    fireEvent.click(screen.getByText("恢复默认"))
+    expect(screen.getByText("恢复默认配置")).toBeInTheDocument()
+    expect(api.resetConfig).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText("确认恢复默认"))
+    await waitFor(() => expect(api.resetConfig).toHaveBeenCalled())
   })
 })

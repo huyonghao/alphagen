@@ -8,6 +8,8 @@ import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { api, type Catalog, type GlobalConfigItem } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { toast } from "@/components/Toast"
 
 export default function Settings() {
   const [status, setStatus] = React.useState<any>(null)
@@ -16,30 +18,38 @@ export default function Settings() {
   const [draft, setDraft] = React.useState<Record<string, any>>({})
   const [listText, setListText] = React.useState<Record<string, string>>({})
   const [saving, setSaving] = React.useState(false)
-  const [toast, setToast] = React.useState<string>("")
+  const [baseline, setBaseline] = React.useState("")
+  const [confirmReset, setConfirmReset] = React.useState(false)
+  const [loadError, setLoadError] = React.useState("")
+
+  const snapshot = React.useCallback(
+    (d: Record<string, any>, t: Record<string, string>) => JSON.stringify([d, t]),
+    []
+  )
 
   const load = React.useCallback(() => {
-    api.systemStatus().then(setStatus).catch(() => {})
+    setLoadError("")
+    api.systemStatus().then(setStatus).catch((e) => setLoadError(e?.message || "系统状态加载失败"))
     api.catalog().then(setCatalog).catch(() => {})
     api.getConfig().then((d) => {
-      setSchema(d.schema || {})
-      setDraft(d.config || {})
+      const cfg = d.config || {}
       const texts: Record<string, string> = {}
-      Object.entries(d.config || {}).forEach(([k, v]: any) => {
+      Object.entries(cfg).forEach(([k, v]: any) => {
         if (Array.isArray(v)) texts[k] = v.join(", ")
       })
+      setSchema(d.schema || {})
+      setDraft(cfg)
       setListText(texts)
-    }).catch(() => {})
-  }, [])
+      setBaseline(snapshot(cfg, texts))
+    }).catch((e) => setLoadError(e?.message || "配置加载失败"))
+  }, [snapshot])
 
   React.useEffect(() => { load() }, [load])
 
-  function flash(msg: string) {
-    setToast(msg)
-    setTimeout(() => setToast(""), 2200)
-  }
+  const dirty = baseline !== "" && baseline !== snapshot(draft, listText)
 
-  async function save() {
+  const save = React.useCallback(async () => {
+    if (saving) return
     setSaving(true)
     try {
       // 把列表文本解析回数组
@@ -57,29 +67,43 @@ export default function Settings() {
         }
       })
       await api.setConfig(payload)
-      flash("已保存，训练时将自动生效")
+      toast.success("配置已保存", "训练时将自动生效")
       load()
     } catch (e: any) {
-      flash("保存失败：" + e.message)
+      toast.error("保存失败", e.message || String(e))
     } finally {
       setSaving(false)
     }
-  }
+  }, [saving, draft, listText, schema, load])
+
+  // Ctrl/Cmd+S 保存配置
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault()
+        if (dirty) save()
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [dirty, save])
 
   async function reset() {
     setSaving(true)
     try {
       await api.resetConfig()
-      flash("已恢复默认配置")
+      setConfirmReset(false)
+      toast.success("已恢复默认配置")
       load()
     } catch (e: any) {
-      flash("重置失败：" + e.message)
+      toast.error("重置失败", e.message || String(e))
     } finally {
       setSaving(false)
     }
   }
 
   return (
+    <>
     <Tabs defaultValue="config">
       <TabsList>
         <TabsTrigger value="config"><Settings2 className="mr-1.5 h-3.5 w-3.5" />全局配置</TabsTrigger>
@@ -88,9 +112,16 @@ export default function Settings() {
       </TabsList>
 
       <TabsContent value="config" className="mt-4">
-        {toast && (
-          <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-700">
-            <Check className="h-4 w-4" />{toast}
+        {loadError && (
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <span>{loadError}</span>
+            <Button size="sm" variant="outline" onClick={load}>重试</Button>
+          </div>
+        )}
+        {dirty && (
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <span>有未保存的修改（Ctrl/⌘+S 可快速保存）</span>
+            <span className="font-mono text-[10px]">未保存</span>
           </div>
         )}
         <div className="grid gap-4 md:grid-cols-2">
@@ -126,10 +157,10 @@ export default function Settings() {
                 </div>
               ))}
               <div className="flex gap-2 pt-1">
-                <Button className="flex-1" size="sm" onClick={save} disabled={saving}>
+                <Button className="flex-1" size="sm" onClick={save} disabled={saving || !dirty}>
                   {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} 保存配置
                 </Button>
-                <Button variant="outline" size="sm" onClick={reset} disabled={saving}>
+                <Button variant="outline" size="sm" onClick={() => setConfirmReset(true)} disabled={saving}>
                   <RotateCcw className="h-4 w-4" /> 恢复默认
                 </Button>
               </div>
@@ -244,5 +275,15 @@ export default function Settings() {
         </Card>
       </TabsContent>
     </Tabs>
+    <ConfirmDialog
+      open={confirmReset}
+      title="恢复默认配置"
+      description="所有全局配置（算子集合、常数、训练任务资源与保留策略）都会重置为内置默认值，确定继续？"
+      confirmLabel="确认恢复默认"
+      destructive
+      onCancel={() => setConfirmReset(false)}
+      onConfirm={reset}
+    />
+    </>
   )
 }

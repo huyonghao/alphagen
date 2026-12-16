@@ -210,6 +210,8 @@ describe("Research 页面", () => {
       code: "CN", changes: expect.objectContaining({ lot_size: 200 }),
     })))
     fireEvent.click(screen.getByText("重置该市场"))
+    expect(screen.getByText("重置市场规则")).toBeInTheDocument()
+    fireEvent.click(screen.getByText("确认重置"))
     await waitFor(() => expect(api.marketsReset).toHaveBeenCalledWith({ code: "CN" }))
   })
 

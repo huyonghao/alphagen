@@ -10,6 +10,8 @@ import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { api, type Catalog, type ParamDef } from "@/lib/api"
 import { initParams, ParamControl, ParamsGrid, JsonBlock } from "@/components/ParamControls"
+import { ConfirmDialog } from "@/components/ConfirmDialog"
+import { toast } from "@/components/Toast"
 
 function sampleReturns(): number[][] {
   const out: number[][] = []
@@ -28,6 +30,10 @@ function sampleReturns(): number[][] {
 export default function Research() {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null)
   const [error, setError] = React.useState("")
+  // 二次确认：记录待执行的破坏性操作
+  const [confirm, setConfirm] = React.useState<null | {
+    title: string; description: string; confirmLabel: string; onConfirm: () => Promise<void>
+  }>(null)
 
   // 稳健性
   const [returnsText, setReturnsText] = React.useState("")
@@ -162,9 +168,16 @@ export default function Research() {
     setMarketCfg(cfg)
   }, [marketItem?.code, markets.length, catalog])
 
-  const run = async (fn: () => Promise<void>) => {
+  const run = async (fn: () => Promise<void>, successMsg?: string) => {
     setError("")
-    try { await fn() } catch (e: any) { setError(e.message || String(e)) }
+    try {
+      await fn()
+      if (successMsg) toast.success(successMsg)
+    } catch (e: any) {
+      const msg = e.message || String(e)
+      setError(msg)
+      toast.error("操作失败", msg)
+    }
   }
 
   const robustPayload = () => {
@@ -201,6 +214,7 @@ export default function Research() {
       source: kbForm.source,
       metrics: JSON.parse(kbForm.metrics || "{}"),
     }
+    const wasEditing = Boolean(editingId)
     if (editingId) {
       await api.knowledgeUpdate(editingId, payload)
       setEditingId(null)
@@ -209,11 +223,33 @@ export default function Research() {
     }
     setKbForm({ name: "", expression: "", category: kbForm.category, tags: "", description: "", source: kbForm.source, metrics: "{}" })
     await loadKnowledge()
+    toast.success(wasEditing ? "条目已更新" : "已加入知识库", payload.name)
   }
 
   return (
     <div className="space-y-4">
-      {error && <div className="rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-700">{error}</div>}
+      {error && (
+        <div className="flex items-start justify-between gap-2 rounded-md border border-red-300 bg-red-50 p-2 text-xs text-red-700">
+          <span>{error}</span>
+          <button onClick={() => setError("")} className="shrink-0 rounded px-1 hover:bg-red-100" aria-label="关闭错误提示">×</button>
+        </div>
+      )}
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        title={confirm?.title || ""}
+        description={confirm?.description}
+        confirmLabel={confirm?.confirmLabel}
+        destructive
+        onCancel={() => setConfirm(null)}
+        onConfirm={async () => {
+          if (!confirm) return
+          try { await confirm.onConfirm() } catch (e: any) {
+            const msg = e.message || String(e)
+            setError(msg)
+            toast.error("操作失败", msg)
+          }
+        }}
+      />
       <Tabs defaultValue="robust">
         <TabsList className="flex-wrap">
           <TabsTrigger value="robust"><ShieldCheck className="mr-1 h-4 w-4" />稳健性检验</TabsTrigger>
@@ -246,7 +282,7 @@ export default function Research() {
                   <Button size="sm" disabled={!returnsText.trim()} onClick={() => run(async () => {
                     const d = await api.robustnessAnalyze(robustPayload())
                     setRobust(d.result)
-                  })}><Play className="mr-1 h-4 w-4" />运行检验</Button>
+                  }, "稳健性检验完成")}><Play className="mr-1 h-4 w-4" />运行检验</Button>
                 </div>
               </CardContent>
             </Card>
@@ -364,18 +400,30 @@ export default function Research() {
                       const fresh = await api.markets()
                       setMarkets(fresh.items || [])
                       setMarketOverrides(fresh.overrides || {})
-                    })}><Save className="mr-1 h-4 w-4" />保存市场规则</Button>
-                    <Button size="sm" variant="outline" onClick={() => run(async () => {
-                      await api.marketsReset({ code: marketCode })
-                      const fresh = await api.markets()
-                      setMarkets(fresh.items || [])
-                      setMarketOverrides(fresh.overrides || {})
+                    }, "市场规则已保存")}><Save className="mr-1 h-4 w-4" />保存市场规则</Button>
+                    <Button size="sm" variant="outline" onClick={() => setConfirm({
+                      title: "重置市场规则",
+                      description: `将清除 ${marketCode} 的自定义覆盖并恢复内置规则，确定继续？`,
+                      confirmLabel: "确认重置",
+                      onConfirm: async () => {
+                        await api.marketsReset({ code: marketCode })
+                        const fresh = await api.markets()
+                        setMarkets(fresh.items || [])
+                        setMarketOverrides(fresh.overrides || {})
+                        setConfirm(null)
+                      },
                     })}><RefreshCw className="mr-1 h-4 w-4" />重置该市场</Button>
-                    <Button size="sm" variant="outline" onClick={() => run(async () => {
-                      await api.marketsReset({})
-                      const fresh = await api.markets()
-                      setMarkets(fresh.items || [])
-                      setMarketOverrides(fresh.overrides || {})
+                    <Button size="sm" variant="outline" onClick={() => setConfirm({
+                      title: "重置全部市场规则",
+                      description: "将清除所有市场的自定义覆盖并恢复内置规则，确定继续？",
+                      confirmLabel: "确认重置全部",
+                      onConfirm: async () => {
+                        await api.marketsReset({})
+                        const fresh = await api.markets()
+                        setMarkets(fresh.items || [])
+                        setMarketOverrides(fresh.overrides || {})
+                        setConfirm(null)
+                      },
                     })}>重置全部</Button>
                   </div>
                 </div>
@@ -384,7 +432,7 @@ export default function Research() {
                   <Button size="sm" onClick={() => run(async () => {
                     const d = await api.marketsValidate({ ...validateCfg, market: String(validateCfg.market || "CN") } as any)
                     setValidateReport(d.report)
-                  })}><Play className="mr-1 h-4 w-4" />校验市场规则</Button>
+                  }, "市场规则校验完成")}><Play className="mr-1 h-4 w-4" />校验市场规则</Button>
                 </div>
                 {validateReport && <JsonBlock value={validateReport} title="市场校验报告" />}
               </CardContent>
@@ -403,7 +451,7 @@ export default function Research() {
                   if (calibResult) payload.impact_params = calibResult
                   const d = await api.executionSimulate(payload)
                   setSimResult(d.result)
-                })}><Play className="mr-1 h-4 w-4" />模拟撮合</Button>
+                }, "撮合模拟完成")}><Play className="mr-1 h-4 w-4" />模拟撮合</Button>
                 {simResult && (
                   <div className="space-y-2 rounded-md border p-3 text-[11px]">
                     <div className="flex flex-wrap gap-3">
@@ -462,13 +510,16 @@ export default function Research() {
                   <Button size="sm" onClick={() => run(async () => {
                     const d = await api.executionCalibrate({ trades: JSON.parse(tradesText), ...calibCfg })
                     setCalibResult(d.result)
-                  })}><Play className="mr-1 h-4 w-4" />标定模型</Button>
-                  <Button size="sm" variant="outline" disabled={!calibResult} onClick={() => setExecCfg({
-                    ...execCfg,
-                    impact_eta: calibResult.eta,
-                    impact_gamma: calibResult.gamma,
-                    impact_alpha: calibResult.alpha,
-                  })}><Save className="mr-1 h-4 w-4" />回填到撮合配置</Button>
+                  }, "冲击参数标定完成")}><Play className="mr-1 h-4 w-4" />标定模型</Button>
+                  <Button size="sm" variant="outline" disabled={!calibResult} onClick={() => {
+                    setExecCfg({
+                      ...execCfg,
+                      impact_eta: calibResult.eta,
+                      impact_gamma: calibResult.gamma,
+                      impact_alpha: calibResult.alpha,
+                    })
+                    toast.success("已回填冲击参数到撮合配置")
+                  }}><Save className="mr-1 h-4 w-4" />回填到撮合配置</Button>
                 </div>
                 {calibResult && (
                   <div className="space-y-2">
@@ -527,7 +578,7 @@ export default function Research() {
                   <Button size="sm" variant="outline" onClick={() => run(async () => {
                     await api.knowledgeImportPool({ path: poolPath })
                     await loadKnowledge()
-                  })}>从因子池导入</Button>
+                  }, "已从因子池导入")}>从因子池导入</Button>
                 </div>
               </CardContent>
             </Card>
@@ -560,7 +611,7 @@ export default function Research() {
                   <Button variant="outline" size="sm" onClick={() => run(async () => {
                     const d = await api.knowledgeExport()
                     setExportMd(d.markdown || "")
-                  })}><Download className="mr-1 h-4 w-4" />导出</Button>
+                  }, "已生成 Markdown 导出")}><Download className="mr-1 h-4 w-4" />导出</Button>
                 </div>
               </CardHeader>
               <CardContent className="space-y-2">
@@ -599,9 +650,16 @@ export default function Research() {
                                   metrics: JSON.stringify(item.metrics || {}),
                                 })
                               }}>编辑</Button>
-                              <Button variant="ghost" size="icon" onClick={() => run(async () => {
-                                await api.knowledgeDelete(item.id)
-                                await loadKnowledge()
+                              <Button variant="ghost" size="icon" aria-label={`删除因子 ${item.name}`} onClick={() => setConfirm({
+                                title: "删除知识库条目",
+                                description: `确定删除「${item.name}」？该操作不可撤销。`,
+                                confirmLabel: "删除",
+                                onConfirm: async () => {
+                                  await api.knowledgeDelete(item.id)
+                                  await loadKnowledge()
+                                  setConfirm(null)
+                                  toast.success("条目已删除", item.name)
+                                },
                               })}><Trash2 className="h-4 w-4" /></Button>
                             </div>
                           </TableCell>
@@ -638,7 +696,7 @@ export default function Research() {
                     output: govCfg.output || "",
                   })
                   setGovResult(d)
-                })}>应用复权</Button>
+                }, "公司行为复权完成")}>应用复权</Button>
                 {govResult && <JsonBlock value={govResult} title="复权输出" />}
               </CardContent>
             </Card>
@@ -669,7 +727,7 @@ export default function Research() {
                     output: govCfg.output || "",
                   })
                   setPitResult(d)
-                })}>应用股票池</Button>
+                }, "历史股票池构建完成")}>应用股票池</Button>
                 {pitResult && <JsonBlock value={pitResult} title="股票池输出与偏差报告" />}
               </CardContent>
             </Card>
@@ -706,7 +764,7 @@ export default function Research() {
                   }
                   await api.queueSubmit({ job_type: jobType, payload, priority: Number(queueCfg.priority ?? 0) })
                   await loadQueue()
-                })}><Play className="mr-1 h-4 w-4" />提交异步稳健性任务</Button>
+                }, "异步任务已提交")}><Play className="mr-1 h-4 w-4" />提交异步稳健性任务</Button>
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -737,7 +795,7 @@ export default function Research() {
                               setJobDetail(d.job)
                             })}>详情</Button>
                             {["queued", "running"].includes(j.status) && (
-                              <Button variant="ghost" size="sm" onClick={() => run(async () => { await api.queueCancel(j.id); await loadQueue() })}>取消</Button>
+                              <Button variant="ghost" size="sm" onClick={() => run(async () => { await api.queueCancel(j.id); await loadQueue() }, "已请求取消任务")}>取消</Button>
                             )}
                           </div>
                         </TableCell>
