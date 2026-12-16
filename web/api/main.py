@@ -21,7 +21,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Request, Query
 from fastapi.responses import JSONResponse
