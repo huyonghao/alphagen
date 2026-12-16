@@ -1,10 +1,13 @@
 # AlphaGen 依赖清单（源码精简后，仅保留主链路所需）
-# 运行环境 Python 3.15（最新稳定版）：所有依赖均使用 PyPI 最新版。
+# 兼容 Python 3.11+：除 numpy/scipy 外的依赖精确锁定可用最新版。
+# numpy/scipy 用下限约束，pip 按当前 Python 选兼容的最新版：
+#   Python 3.12+ → numpy 2.5.x / scipy 1.18.x；Python 3.11 → 2.4.6 / 1.17.1
+# （绝对最新版 2.5.5 / 1.18.1 要求 Python ≥3.12，钉死会导致 3.11 干净环境无法重装）。
 
 # ---- 核心计算 ----
-numpy==2.5.5
+numpy>=2.4.6
 pandas==3.1.2
-scipy==1.18.1          # alphagen/utils/correlation.py 用 scipy.stats.rankdata 官方并列平均秩
+scipy>=1.17.1          # alphagen/utils/correlation.py 用 scipy.stats.rankdata 官方并列平均秩
 pandera==0.36.0        # single_asset/validate.py 用 DataFrameSchema 做导入数据校验
 pyarrow==26.0.1        # CSV 之外支持 parquet/feather 读取
 

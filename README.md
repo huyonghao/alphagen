@@ -11,7 +11,7 @@
 
 ## 快速开始
 
-环境：**Python 3.15+**、**Node.js 20+**（仅看板需要）。
+环境：**Python 3.11+**、**Node.js 20+**（仅看板需要）。Python 3.12+ 会用最新版 numpy 2.5.x / scipy 1.18.x；Python 3.11 自动回退到镜像可用的 numpy 2.4.6 / scipy 1.17.1。
 
 ```bash
 python -m pip install -r requirements.txt
@@ -142,7 +142,7 @@ tests/               后端 pytest（含前后端覆盖契约测试）
 
 ## 依赖
 
-Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contrib 2.9`、`gymnasium 1.4`、`gplearn 0.4.3`、`openai 3.69`、`lightgbm 4.7`、`pandera 0.36`、`scipy 1.18`、`numpy 2.5`、`pandas 3.1`、`fastapi 0.168`、`uvicorn 0.57`、`pydantic 2.14`。完整锁定见 `requirements.txt`。
+Python 3.11+ 与可作最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contrib 2.9`、`gymnasium 1.4`、`gplearn 0.4.3`、`openai 3.69`、`lightgbm 4.7`、`pandera 0.36`、`pandas 3.1`、`fastapi 0.168`、`uvicorn 0.57`、`pydantic 2.14` 精确锁定；`numpy`/`scipy` 用下限约束（`>=2.4.6` / `>=1.17.1`），pip 按 Python 版本选可装的最新版（3.12+ 得 2.5.x/1.18.x，3.11 得 2.4.6/1.17.1），避免钉死最新版导致低版本 Python 干净环境重装失败。完整清单见 `requirements.txt`。
 
 ## 测试
 
