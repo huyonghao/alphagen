@@ -900,4 +900,4 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **连续性与效率**：新增 `lib/usePersistentState.ts`，挖掘方法/参数、表达式、回测配置、因子池选中项、研究页标签自动保存；表达式页通过路由 state 接收命令面板/预设带入，支持光标处插入与算子/字段搜索；新增「用此表达式回测」「收藏到知识库」「在表达式实验室中打开」跨页链路；挖掘参数支持重置默认；因子池支持筛选、复制表达式与行内回测。
 - **无障碍与性能**：参数控件标签与输入框通过 `htmlFor/id` 关联；图标按钮补齐 aria-label；对比/因子池表格横向滚动适配；`JsonBlock` 增加一键复制；路由改为 React.lazy 按页拆包（主包由 >1 MB 降至约 389 kB）。
 - **容错**：新增 `components/ErrorBoundary.tsx` 捕获页面渲染异常并提供刷新/返回入口；所有操作失败统一 Toast 提示。
-- **测试**：前端新增 21 项测试（Toast、CommandPalette、ConfirmDialog、ErrorBoundary、JsonBlock、usePersistentState、AppShell、Data 拖拽上传、Settings 脏检查、Research 收藏预填、Expression 光标插入等），前端 88 项全部通过。
+- **测试**：前端新增 22 项测试（Toast、CommandPalette、ConfirmDialog、ErrorBoundary、JsonBlock、usePersistentState、AppShell、Data 拖拽上传、Settings 脏检查、Research 收藏预填、Expression 光标插入等），前端 89 项全部通过。

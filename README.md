@@ -129,7 +129,7 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 
 ```bash
 PYTHONPATH=. python -m pytest tests/ -q      # 后端 400 项
-cd web/frontend && pnpm test                 # 前端 88 项（vitest）
+cd web/frontend && pnpm test                 # 前端 89 项（vitest）
 cd web/frontend && pnpm run build            # 类型检查 + 构建
 ```
 
