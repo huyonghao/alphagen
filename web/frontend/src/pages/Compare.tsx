@@ -94,7 +94,7 @@ export default function Compare() {
           <Table>
             <TableHeader><TableRow>
               <TableHead>方法</TableHead><TableHead>类别</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead>
-              <TableHead className="text-right">IC</TableHead><TableHead className="text-right">总收益率</TableHead><TableHead className="text-right">最大回撤</TableHead>
+              <TableHead className="text-right">IC</TableHead><TableHead className="text-right">RankIC</TableHead><TableHead className="text-right">总收益率</TableHead><TableHead className="text-right">最大回撤</TableHead>
             </TableRow></TableHeader>
             <TableBody>
               {data.map((d) => (
@@ -111,12 +111,26 @@ export default function Compare() {
                   <TableCell>{d.single_asset ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                   <TableCell>{d.cross_section ? <Check className="h-4 w-4 text-emerald-500" /> : <X className="h-4 w-4 text-red-500" />}</TableCell>
                   <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.ic}</TableCell>
+                  <TableCell className="text-right font-mono text-xs">{d.tag === "naive" ? "— (恒定信号)" : d.rank_ic}</TableCell>
                   <TableCell className={`text-right font-mono text-xs ${pnlColorClass(d.total_return)}`}>{d.total_return !== undefined ? `${(d.total_return * 100).toFixed(1)}%` : "—"}</TableCell>
                   <TableCell className="text-right font-mono text-xs">{d.max_drawdown !== undefined ? `${(d.max_drawdown * 100).toFixed(1)}%` : "—"}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">完整对比输出</CardTitle>
+          <CardDescription>后端返回的方法元数据与全部指标字段</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <details>
+            <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
+            <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify({ note, items: data }, null, 2)}</pre>
+          </details>
         </CardContent>
       </Card>
 

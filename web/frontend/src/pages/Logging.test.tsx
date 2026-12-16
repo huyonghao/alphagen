@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { LOG_LEVEL_STYLE, LogViewer } from './Mining'
-import { BacktestTrace } from './Backtest'
+import { BacktestTrace, RobustnessCard } from './Backtest'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -87,6 +87,27 @@ describe('BacktestTrace 执行轨迹渲染', () => {
 
   it('无 trace 与 logs 时不渲染', () => {
     const { container } = render(<BacktestTrace result={{ ok: true }} />)
+    expect(container.firstChild).toBeNull()
+  })
+})
+
+
+describe('RobustnessCard 稳健性字段展示', () => {
+  const robustness = {
+    sharpe: 1.2, expected_max_sharpe: 0.8, deflated_sharpe: 0.91, significant: false,
+    n_obs: 100, n_trials: 4, skew: -0.1, kurtosis: 3.2, haircut: 0.4,
+  }
+
+  it('展示 DSR 的全部后端字段', () => {
+    render(<RobustnessCard robustness={robustness} />)
+    expect(screen.getByText('0.91')).toBeTruthy()
+    expect(screen.getByText('不显著')).toBeTruthy()
+    expect(screen.getByText('0.8')).toBeTruthy()
+    expect(screen.getByText('3.2')).toBeTruthy()
+  })
+
+  it('无 robustness 时不渲染', () => {
+    const { container } = render(<RobustnessCard robustness={null} />)
     expect(container.firstChild).toBeNull()
   })
 })

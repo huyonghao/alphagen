@@ -76,6 +76,12 @@ def test_backtest_custom_expression():
     assert 0.0 <= float(m["win_rate"]) <= 1.0
     assert float(m["max_drawdown"]) <= 0.0
     assert len(d["equity"]) > 0 and len(d["equity"]) == len(d["benchmark"])
+    # 稳健性输出（Deflated Sharpe Ratio）必须随回测返回，字段完整供前端展示
+    rob = d.get("robustness")
+    assert isinstance(rob, dict)
+    for k in ("sharpe", "expected_max_sharpe", "deflated_sharpe", "significant",
+              "n_obs", "n_trials", "skew", "kurtosis", "haircut"):
+        assert k in rob
 
 
 def test_backtest_cost_params_accepted():

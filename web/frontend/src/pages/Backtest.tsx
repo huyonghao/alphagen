@@ -109,6 +109,7 @@ export default function Backtest() {
               <Metric title="最大回撤" value={m.max_drawdown !== undefined ? `${(m.max_drawdown*100).toFixed(1)}%` : "—"} icon={TrendingDown} color="#dc2626" />
               <Metric title="胜率" value={m.win_rate !== undefined ? `${(m.win_rate*100).toFixed(1)}%` : "—"} icon={Target} color="#7c3aed" />
             </div>
+            <RobustnessCard robustness={result.robustness} />
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">净值曲线</CardTitle>
@@ -137,6 +138,18 @@ export default function Backtest() {
               </CardContent>
             </Card>
             <BacktestTrace result={result} />
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">完整回测输出</CardTitle>
+                <CardDescription>包含后端返回的全部字段（指标、净值、稳健性、轨迹与日志）</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <details>
+                  <summary className="cursor-pointer text-xs text-muted-foreground">展开 JSON</summary>
+                  <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[10px]">{JSON.stringify(result, null, 2)}</pre>
+                </details>
+              </CardContent>
+            </Card>
           </>
         ) : result && !result.ok ? (
           <Card><CardContent className="pt-6"><div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div></CardContent></Card>
@@ -230,6 +243,41 @@ export function BacktestTrace({ result }: { result: any }) {
             ))}
           </div>
         )}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+/** 回测接口返回的单策略 Deflated Sharpe 稳健性字段展示。 */
+export function RobustnessCard({ robustness }: { robustness: any }) {
+  if (!robustness) return null
+  const rows: [string, any][] = [
+    ["DSR（校正后显著性）", robustness.deflated_sharpe],
+    ["显著性", robustness.significant ? "显著" : "不显著"],
+    ["年化 Sharpe", robustness.sharpe],
+    ["期望最大 Sharpe", robustness.expected_max_sharpe],
+    ["Sharpe 收缩（haircut）", robustness.haircut],
+    ["偏度", robustness.skew],
+    ["峰度", robustness.kurtosis],
+    ["样本数", robustness.n_obs],
+    ["多重检验次数", robustness.n_trials],
+  ]
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">稳健性（Deflated Sharpe Ratio）</CardTitle>
+        <CardDescription>对多重检验、偏度与峰度做校正后的 Sharpe 显著性</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          {rows.map(([label, value]) => (
+            <div key={label} className="rounded-md border p-2">
+              <div className="text-[10px] text-muted-foreground">{label}</div>
+              <div className="mt-0.5 font-mono text-xs">{value ?? "—"}</div>
+            </div>
+          ))}
+        </div>
       </CardContent>
     </Card>
   )

@@ -186,3 +186,14 @@ def test_backend_engine_variables_are_exposed_in_catalog():
 
     calib_keys = {p["key"] for p in CATALOG["calibration_params"]}
     assert {"participation_col", "slippage_col"} <= calib_keys
+
+
+def test_backtest_params_consumed_by_backend():
+    """catalog.backtest_params 的每个参数都必须被回测接口真实读取，禁止悬空旋钮。"""
+    import inspect
+    from web.api import main as M
+
+    src = inspect.getsource(M.backtest_run)
+    for p in CATALOG["backtest_params"]:
+        key = p["key"]
+        assert f'"{key}"' in src or f"'{key}'" in src, f"backtest_params.{key} 未被 backtest_run 消费"

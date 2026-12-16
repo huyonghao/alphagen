@@ -832,3 +832,11 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - 后端 API 打通并透传新字段：稳健性 `max_combinations`、冲击标定 `participation_col/slippage_col`、异步稳健性任务 payload。
 - 研究页统一由通用 `ParamControl`/`ParamsGrid` 渲染全部参数组（含 bool 开关），展示撮合费用/冲击/滑点明细、市场全字段、知识库来源/指标/统计、队列进度与任务详情，并为所有结果提供完整 JSON 兜底与标定回填。
 - 契约测试扩展：新增参数组渲染检查、引擎内部参数（`DEFAULT_EXECUTION_CONFIG`、稳健性入参、订单字段、标定列名）暴露检查；新增后端参数透传测试 2 项。
+
+
+### 18.2 回测/对比输出与队列 payload 全覆盖迭代
+
+- 回测页补齐后端返回的 `robustness`（Deflated Sharpe Ratio）全部字段展示（DSR、显著性、期望最大 Sharpe、haircut、偏度、峰度、n_obs、n_trials），并增加完整回测输出 JSON。
+- 方法对比页表格补齐 `rank_ic` 列，并增加完整对比输出 JSON。
+- 研究页异步队列提交 backtest 任务时按 catalog.backtest_params 生成完整默认参数 payload，修复此前空 payload 导致任务失败；知识库新增「刷新统计」调用 `/api/knowledge/stats`。
+- 新增契约测试守护 `backtest_params` 全部被 `backtest_run` 消费，以及回测响应稳健性字段完整性；新增前端测试覆盖稳健性卡片、对比页 RankIC 与队列 backtest payload。

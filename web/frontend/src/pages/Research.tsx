@@ -573,6 +573,10 @@ export default function Research() {
                   ))}
                   <Button variant="outline" size="sm" onClick={() => run(loadKnowledge)}><RefreshCw className="h-4 w-4" /></Button>
                   <Button variant="outline" size="sm" onClick={() => run(async () => {
+                    const d = await api.knowledgeStats()
+                    setKbStats(d.stats || null)
+                  })}>刷新统计</Button>
+                  <Button variant="outline" size="sm" onClick={() => run(async () => {
                     const d = await api.knowledgeSearch({ query: kbQuery, category: kbCategory || undefined, tag: kbTag || undefined, limit: kbCfg.limit })
                     setKbItems(d.items || [])
                   })}><Search className="mr-1 h-4 w-4" />搜索</Button>
@@ -718,6 +722,10 @@ export default function Research() {
                       annualization: Number(robustCfg.annualization ?? 252),
                       max_combinations: Number(robustCfg.max_combinations ?? 2000),
                     }
+                  } else if (jobType === "backtest") {
+                    const params: Record<string, any> = {}
+                    ;(catalog?.backtest_params || []).forEach((p) => { params[p.key] = p.default })
+                    payload = { expression: "", data: "", params }
                   }
                   await api.queueSubmit({ job_type: jobType, payload, priority: Number(queueCfg.priority ?? 0) })
                   await loadQueue()

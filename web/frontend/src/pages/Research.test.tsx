@@ -23,6 +23,7 @@ vi.mock("@/lib/api", () => ({
     knowledgeSearch: vi.fn(),
     knowledgeUpdate: vi.fn(),
     knowledgeImportPool: vi.fn(),
+    knowledgeStats: vi.fn(),
     queueJob: vi.fn(),
   },
 }))
@@ -135,6 +136,24 @@ describe("Research 页面", () => {
     await waitFor(() => expect(screen.getByText("job1")).toBeInTheDocument())
     fireEvent.click(screen.getByText("提交异步稳健性任务"))
     await waitFor(() => expect(api.queueSubmit).toHaveBeenCalledWith(expect.objectContaining({ job_type: "robustness" })))
+  })
+
+  it("队列提交 backtest 任务时带完整默认参数 payload", async () => {
+    ;(api.queueSubmit as any).mockResolvedValue({ job: { id: "j3" } })
+    render(<Research />)
+    await waitFor(() => expect(screen.getByText("异步队列")).toBeInTheDocument())
+    fireEvent.mouseDown(screen.getByText("异步队列"))
+    fireEvent.click(screen.getByText("异步队列"))
+    await waitFor(() => expect(screen.getByText("job1")).toBeInTheDocument())
+    const selects = Array.from(document.querySelectorAll("select"))
+    const jobSelect = selects.find((el) => Array.from(el.options).some((o) => o.value === "backtest")) as HTMLSelectElement
+    expect(jobSelect).toBeTruthy()
+    fireEvent.change(jobSelect, { target: { value: "backtest" } })
+    fireEvent.click(screen.getByText("提交异步稳健性任务"))
+    await waitFor(() => expect(api.queueSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      job_type: "backtest",
+      payload: expect.objectContaining({ expression: "", data: "", params: expect.any(Object) }),
+    })))
   })
 
   it("市场校验与执行模拟调用接口", async () => {
