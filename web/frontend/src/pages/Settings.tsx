@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
-import { api, type Catalog, type GlobalConfigItem } from "@/lib/api"
+import { api, getApiKey, setApiKey, type Catalog, type GlobalConfigItem } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
 import { ConfirmDialog } from "@/components/ConfirmDialog"
 import { toast } from "@/components/Toast"
@@ -21,6 +21,7 @@ export default function Settings() {
   const [baseline, setBaseline] = React.useState("")
   const [confirmReset, setConfirmReset] = React.useState(false)
   const [loadError, setLoadError] = React.useState("")
+  const [apiKey, setApiKeyState] = React.useState(() => getApiKey())
 
   const snapshot = React.useCallback(
     (d: Record<string, any>, t: Record<string, string>) => JSON.stringify([d, t]),
@@ -217,6 +218,37 @@ export default function Settings() {
 
           <Card>
             <CardHeader>
+              <CardTitle className="text-base">API 访问密钥（仅当前会话）</CardTitle>
+              <CardDescription>后端配置 ALPHAGEN_API_KEY 时，前端请求需携带同一密钥；仅存 sessionStorage，关闭标签页即失效</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <Input
+                type="password"
+                autoComplete="off"
+                className="h-8 font-mono text-xs"
+                placeholder="未启用鉴权时留空"
+                value={apiKey}
+                onChange={(e) => {
+                  setApiKeyState(e.target.value)
+                  setApiKey(e.target.value.trim())
+                }}
+                aria-label="API 访问密钥"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] text-muted-foreground">
+                  {apiKey ? "已设置：后续请求自动携带 X-API-Key 请求头" : "当前未设置（仅本机会话内生效，不会写入后端配置）"}
+                </p>
+                {apiKey && (
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => { setApiKeyState(""); setApiKey(""); toast.info("已清除当前会话的 API Key") }}>
+                    清除
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle className="text-base">默认算子集合</CardTitle>
               <CardDescription>config.OPERATORS · 已启用的算子（随上方配置更新）</CardDescription>
             </CardHeader>
@@ -263,7 +295,7 @@ export default function Settings() {
               <span className="ml-auto text-muted-foreground">Python {status?.python || "—"}</span>
             </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
-              <div className="rounded-md border p-2"><span className="text-muted-foreground">仓库根目录：</span><span className="font-mono break-all">{status?.repo_root || "—"}</span></div>
+              <div className="rounded-md border p-2"><span className="text-muted-foreground">项目目录：</span><span className="font-mono break-all">{status?.repo_root || "—"}</span></div>
               <div className="rounded-md border p-2"><span className="text-muted-foreground">已保存因子池：</span><span className="font-mono">{status?.stats?.saved_pools ?? "—"}</span></div>
               <div className="rounded-md border p-2"><span className="text-muted-foreground">训练任务记录：</span><span className="font-mono">{status?.stats?.tasks ?? "—"}</span></div>
             </div>

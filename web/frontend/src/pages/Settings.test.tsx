@@ -3,6 +3,8 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react"
 import Settings from "./Settings"
 import { api } from "@/lib/api"
 
+const mockSetApiKey = vi.fn()
+const mockGetApiKey = vi.fn(() => "")
 vi.mock("@/lib/api", () => ({
   api: {
     systemStatus: vi.fn(),
@@ -11,6 +13,8 @@ vi.mock("@/lib/api", () => ({
     setConfig: vi.fn(),
     resetConfig: vi.fn(),
   },
+  getApiKey: () => mockGetApiKey(),
+  setApiKey: (...args: any[]) => mockSetApiKey(...args),
 }))
 
 describe("Settings 页面", () => {
@@ -58,6 +62,17 @@ describe("Settings 页面", () => {
     expect(api.resetConfig).not.toHaveBeenCalled()
     fireEvent.click(screen.getByText("确认恢复默认"))
     await waitFor(() => expect(api.resetConfig).toHaveBeenCalled())
+  })
+
+  it("API 访问密钥仅写入当前会话并支持清除", async () => {
+    render(<Settings />)
+    await waitFor(() => expect(screen.getByText("API 访问密钥（仅当前会话）")).toBeInTheDocument())
+    const input = screen.getByLabelText("API 访问密钥") as HTMLInputElement
+    fireEvent.change(input, { target: { value: " secret-key " } })
+    expect(mockSetApiKey).toHaveBeenCalledWith("secret-key")
+    expect(screen.getByText(/后续请求自动携带 X-API-Key/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText("清除"))
+    expect(mockSetApiKey).toHaveBeenCalledWith("")
   })
 
   it("可撤销未保存的修改并恢复输入值", async () => {

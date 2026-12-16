@@ -4,7 +4,7 @@
  * Data.tsx 才能展示具体错误，而不是 [object Object]。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { api } from './api'
+import { api, getApiKey, setApiKey } from './api'
 
 function mockFetch(res: Response) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res))
@@ -261,5 +261,48 @@ describe('catalog 契约：$tr 特征与 ATR 预设（前端动态渲染的真�
     expect(d.expression_presets).toHaveLength(158)
     expect(d.expression_presets[0].name).toBe('Alpha158 · F0')
     expect(d.expression_presets[157].expr).toBe('Mean($close,162)')
+  })
+})
+
+
+describe('API Key 会话鉴权', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    setApiKey('')
+  })
+
+  it('设置后所有请求自动携带 X-API-Key，清除后不再携带', async () => {
+    setApiKey('sk-session-key')
+    expect(getApiKey()).toBe('sk-session-key')
+    const fetchSpy = vi.fn().mockResolvedValue(resp({ ok: true }))
+    vi.stubGlobal('fetch', fetchSpy)
+    await api.health()
+    const [, init] = fetchSpy.mock.calls[0]
+    expect(init.headers['X-API-Key']).toBe('sk-session-key')
+    setApiKey('')
+    await api.health()
+    expect(fetchSpy.mock.calls[1][1].headers['X-API-Key']).toBeUndefined()
+  })
+
+  it('上传与日志下载同样携带 X-API-Key', async () => {
+    setApiKey('k-upload')
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true, status: 200, json: async () => ({ ok: true }), text: async () => 'log-line',
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    await api.uploadData(new File(['a'], 'a.csv'))
+    expect(fetchSpy.mock.calls[0][1].headers['X-API-Key']).toBe('k-upload')
+    await api.trainLog('t1')
+    expect(fetchSpy.mock.calls[1][1].headers['X-API-Key']).toBe('k-upload')
+  })
+
+  it('401 响应给出填写 API Key 的明确提示', async () => {
+    mockFetch(resp({ detail: '缺少或无效的 API Key' }, 401))
+    await expect(api.health()).rejects.toMatchObject({ status: 401 })
+    try {
+      await api.health()
+    } catch (e: any) {
+      expect(e.message).toContain('API Key')
+    }
   })
 })

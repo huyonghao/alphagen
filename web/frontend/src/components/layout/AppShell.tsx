@@ -85,8 +85,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey)
   }, [mobileOpen])
 
+  const tasksInFlight = React.useRef(false)
   const refreshTasks = React.useCallback(() => {
-    api.trainList().then((d) => setTasks(d.items || [])).catch(() => {})
+    if (tasksInFlight.current) return
+    tasksInFlight.current = true
+    api.trainList()
+      .then((d) => setTasks(d.items || []))
+      .catch(() => {})
+      .finally(() => { tasksInFlight.current = false })
   }, [])
 
   React.useEffect(() => {

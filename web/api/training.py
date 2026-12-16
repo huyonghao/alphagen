@@ -14,6 +14,7 @@ import threading
 import traceback
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import HTTPException
@@ -21,7 +22,8 @@ from fastapi import HTTPException
 from alphagen.utils.mining_log import parse_log_line
 from web.api import config_store
 from web.api.catalog import CATALOG
-from web.api.paths import REPO_ROOT, TASKS_DIR, ensure_safe_task_id, resolve_data_path
+from web.api.paths import OUT_DIR, REPO_ROOT, TASKS_DIR, ensure_safe_task_id, resolve_data_path
+from single_asset.experiment_registry import _redact as redact_sensitive
 
 TASKS: Dict[str, Dict[str, Any]] = {}
 TASKS_LOCK = threading.RLock()
@@ -54,6 +56,48 @@ def _task_setting(env_name: str, cfg_key: str, fallback: int) -> int:
         return int(raw)
     except (TypeError, ValueError):
         return fallback
+
+
+def redact_env(env: Dict[str, str]) -> Dict[str, str]:
+    """对外展示的环境变量（dry_run 预览等）隐藏敏感值。"""
+    out: Dict[str, str] = {}
+    tokens = ("api_key", "apikey", "secret", "password", "token")
+    for k, v in env.items():
+        if any(tok in str(k).lower() for tok in tokens) and str(v):
+            out[str(k)] = "***"
+        else:
+            out[str(k)] = str(v)
+    return out
+
+
+def _effective_out_roots() -> list:
+    """允许写入的输出根目录：paths.OUT_DIR 与运行时可能被替换的 main.OUT_DIR。"""
+    roots = [OUT_DIR.resolve()]
+    main = sys.modules.get("web.api.main")
+    if main is not None:
+        runtime_out = getattr(main, "OUT_DIR", None)
+        if runtime_out is not None:
+            try:
+                roots.append(Path(runtime_out).resolve())
+            except OSError:
+                pass
+    return roots
+
+
+def _resolve_save_dir(raw: Any) -> str:
+    """把训练输出目录限制在 out/ 之内，防止写入仓库外任意路径。"""
+    text = str(raw or "./out/single_asset").strip() or "./out/single_asset"
+    candidate = Path(text)
+    if not candidate.is_absolute():
+        candidate = REPO_ROOT / candidate
+    try:
+        resolved = candidate.resolve()
+    except OSError as ex:
+        raise HTTPException(400, f"非法输出目录: {ex}")
+    roots = _effective_out_roots()
+    if not any(resolved == root or root in resolved.parents for root in roots):
+        raise HTTPException(400, "输出目录 save_dir 必须位于 out 目录内")
+    return text
 
 
 def _task_log_limit_bytes() -> int:
@@ -146,8 +190,12 @@ def _persist_task(task: Dict[str, Any]) -> None:
     _, tasks_dir = _state()
     target = tasks_dir / f"{task_id}.json"
     temporary = tasks_dir / f".{task_id}.{uuid.uuid4().hex}.tmp"
+    # 落盘前统一脱敏：敏感参数（如 API Key）绝不进入任务 JSON / 日志元数据
+    safe_task = dict(task)
+    if "params" in safe_task:
+        safe_task["params"] = redact_sensitive(safe_task.get("params") or {})
     try:
-        temporary.write_text(json.dumps(task, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.write_text(json.dumps(safe_task, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(target)
     finally:
         try:
@@ -213,6 +261,8 @@ def _restore_tasks():
     for p in tasks_dir.glob("*.json"):
         try:
             d = json.loads(p.read_text())
+            if isinstance(d.get("params"), dict):
+                d["params"] = redact_sensitive(d["params"])
             # 服务重启后，上次仍在 running/queued 的任务其子进程已随旧进程消亡。
             # 若不处理会变成"僵尸任务"：前端永远轮询 running，且 pid 已失效无法 stop。
             if d.get("status") in ("running", "queued"):
@@ -310,13 +360,12 @@ def _ppo_args(params: Dict[str, Any]) -> List[str]:
 
 
 def _resolve_single_data(params: Dict[str, Any]) -> str:
-    """把前端传入的数据名解析成磁盘路径；空则用示例数据。复用统一解析器，兼容 demo/上传目录。"""
+    """把前端传入的数据名解析成磁盘路径；空则用示例数据。
+
+    只允许 data_uploads / demo 目录内的文件，任意外部路径一律拒绝（403/404）。
+    """
     data = str(params.get("data") or "").strip()
-    try:
-        return str(resolve_data_path(data))
-    except HTTPException:
-        # 允许前端直接填一个尚未落盘的路径（让子进程自己报错）
-        return data
+    return str(resolve_data_path(data))
 
 
 # 单标的公共参数 -> 命令行 flag（single_asset.train 与 all_methods 共用同一套命名）
@@ -346,7 +395,7 @@ def _single_asset_args(params: Dict[str, Any], resolve_split: bool = True) -> Li
         "--l1_alpha", str(params.get("l1_alpha", 0.005)),
         "--ic_lower_bound", str(params.get("ic_lower_bound", 0.0)),
         "--max_backtrack_days", str(int(params.get("max_backtrack_days", 60))),
-        "--save_dir", str(params.get("save_dir", "./out/single_asset")),
+        "--save_dir", _resolve_save_dir(params.get("save_dir", "./out/single_asset")),
     ]
     if params.get("rank_ic"):
         args.append("--rank_ic")
@@ -382,7 +431,7 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                "--reg_lambda", str(params.get("reg_lambda", 0.0)),
                "--reg_alpha", str(params.get("reg_alpha", 0.0)),
                "--random_state", str(params.get("random_state", 0)),
-               "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
+               "--save_dir", _resolve_save_dir(params.get("save_dir", "./out/single_asset"))]
         if params.get("rank_ic"):
             cmd.append("--rank_ic")
         if mode == "single":
@@ -402,7 +451,7 @@ def _build_command(method_key: str, params: Dict[str, Any]) -> List[str]:
                 "--target_horizon", str(int(params.get("target_horizon", 5))),
                 "--train_end", str(params.get("train_end", "") or ""),
                 "--oos_start", str(params.get("oos_start", "") or ""),
-                "--save_dir", str(params.get("save_dir", "./out/single_asset"))]
+                "--save_dir", _resolve_save_dir(params.get("save_dir", "./out/single_asset"))]
 
     # GP / LLM 走 single_asset.all_methods（官方 gplearn 的 GP + LLM 迭代），
     # 共享单标的/横截面 IC/因子池。RL 与 Alpha158+LGBM 各有独立入口。
@@ -536,37 +585,40 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                 lines.append(line.rstrip())
                 if len(lines) > 500:
                     lines = lines[-500:]
-                task["log"] = lines[-80:]
                 # 子进程以 [RESULT_JSON] 打印的最终结果（因子池/IC/交易指标）落回任务输出
                 parsed_result = _parse_result_json_line(line)
-                if parsed_result is not None:
-                    task["result"] = parsed_result
-                    task.pop("result_parse_error", None)
-                elif "[RESULT_JSON]" in line:
-                    task["result_parse_error"] = line.strip()[:300]
-                # ★ 结构化解析：每行日志解析为 {level, stage, msg, ts, elapsed_ms}
                 entry = parse_log_line(line)
                 entries.append(entry)
                 if len(entries) > 500:
                     entries = entries[-500:]
-                task["log_entries"] = entries[-80:]
-                # 解析进度: 形如 "2000/100000" 或 "num_timesteps=xxxx"
+                progress_update = None
                 for token in line.replace("=", " ").split():
                     if "/" in token:
                         a, b = token.split("/", 1)
                         if a.isdigit() and b.isdigit() and int(b) > 0:
-                            task["progress"] = min(100, round(int(a) / int(b) * 100, 1))
-                if line_count % 25 == 0:
-                    task["log_truncated"] = log_truncated
-                    task["log_bytes"] = log_bytes
-                    _persist_task(task)
+                            progress_update = min(100, round(int(a) / int(b) * 100, 1))
+                # 所有任务字段更新都在锁内完成，避免 /api/train/status 并发序列化读到半更新字典
+                with TASKS_LOCK:
+                    task["log"] = lines[-80:]
+                    if parsed_result is not None:
+                        task["result"] = parsed_result
+                        task.pop("result_parse_error", None)
+                    elif "[RESULT_JSON]" in line:
+                        task["result_parse_error"] = line.strip()[:300]
+                    task["log_entries"] = entries[-80:]
+                    if progress_update is not None:
+                        task["progress"] = progress_update
+                    if line_count % 25 == 0:
+                        task["log_truncated"] = log_truncated
+                        task["log_bytes"] = log_bytes
+                        _persist_task(task)
         rc = proc.wait()
         watchdog_done.set()
         watchdog.join(timeout=0.2)
-        task["returncode"] = rc
         # 竞态防护：train_stop 可能已把状态置为 stopped 并设 stop_requested。
         # 子进程收到 SIGTERM 后 wait() 返回，此处不得再用 rc 覆盖 stopped。
         with TASKS_LOCK:
+            task["returncode"] = rc
             if task.get("stop_requested") or task.get("cancel_requested"):
                 task["status"] = "stopped"
             elif timeout_state["expired"]:
@@ -574,19 +626,19 @@ def _run_task(task_id: str, cmd: List[str], env_overrides: Dict[str, str] = None
                 task["error"] = f"训练任务超过 {timeout_seconds} 秒运行时限，已终止"
             else:
                 task["status"] = "done" if rc == 0 else "failed"
-        if rc != 0 and not task.get("stop_requested") and not timeout_state["expired"]:
-            # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
-            # 避免只拿到 "exit code 1" 这类无诊断价值的信息
-            err_line = f"exit code {rc}"
-            for line in reversed(lines):
-                stripped = line.strip()
-                if stripped and not stripped.startswith(("Traceback", "  File ", "During handling")):
-                    err_line = stripped[:300]
-                    break
-            task["error"] = err_line
-        task["finished_at"] = datetime.now().isoformat()
-        task["log_truncated"] = log_truncated
-        task["log_bytes"] = log_bytes
+            if rc != 0 and not task.get("stop_requested") and not timeout_state["expired"]:
+                # 从尾部往前找真正的异常行（Traceback 最后一行通常是 "SomeError: message"），
+                # 避免只拿到 "exit code 1" 这类无诊断价值的信息
+                err_line = f"exit code {rc}"
+                for line in reversed(lines):
+                    stripped = line.strip()
+                    if stripped and not stripped.startswith(("Traceback", "  File ", "During handling")):
+                        err_line = stripped[:300]
+                        break
+                task["error"] = err_line
+            task["finished_at"] = datetime.now().isoformat()
+            task["log_truncated"] = log_truncated
+            task["log_bytes"] = log_bytes
     except Exception as ex:
         with TASKS_LOCK:
             task = tasks.get(task_id, {"id": task_id})

@@ -37,6 +37,7 @@ def probability_of_backtest_overfitting(
     returns: np.ndarray,
     n_splits: int = 8,
     max_combinations: int = 2000,
+    cancel_check=None,
 ) -> Dict[str, Any]:
     """计算 CSCV PBO。
 
@@ -73,7 +74,9 @@ def probability_of_backtest_overfitting(
     logits = []
     oos_best = []
     is_best = []
-    for combo in all_combos:
+    for idx, combo in enumerate(all_combos):
+        if cancel_check is not None and idx % 16 == 0 and cancel_check():
+            raise RuntimeError("任务已取消")
         test_ids = set(combo)
         train_ids = [i for i in range(n_splits) if i not in test_ids]
         train = np.vstack([blocks[i] for i in train_ids])
@@ -182,6 +185,7 @@ def analyze_strategy_returns(
     annualization: int = 252,
     n_splits: int = 8,
     max_combinations: int = 2000,
+    cancel_check=None,
 ) -> Dict[str, Any]:
     """统一入口：对单条或矩阵策略收益同时产出 PBO 与 DSR。
 
@@ -193,6 +197,8 @@ def analyze_strategy_returns(
         # [T, 1] 视作单策略，避免 PBO 无意义报错
         arr = arr[:, 0]
     if arr.ndim == 1:
+        if cancel_check is not None and cancel_check():
+            raise RuntimeError("任务已取消")
         clean = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
         sr, skew, kurt, _ = _moment_stats(clean)
         annual_sr = sr * sqrt(annualization)
@@ -207,7 +213,8 @@ def analyze_strategy_returns(
     n_obs, n_series = arr.shape
     arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
     pbo = probability_of_backtest_overfitting(
-        arr, n_splits=n_splits, max_combinations=max_combinations
+        arr, n_splits=n_splits, max_combinations=max_combinations,
+        cancel_check=cancel_check,
     )
     # 用等权组合收益代表整体，同时给出逐个策略的 DSR 最大值作为多重检验版本
     equal_weight = np.mean(arr, axis=1)

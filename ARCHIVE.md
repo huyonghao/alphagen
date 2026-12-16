@@ -901,3 +901,15 @@ Alpha158 的 158 个因子要「每一个都能被表达式实验室 / RL / GP /
 - **无障碍与性能**：参数控件标签与输入框通过 `htmlFor/id` 关联；图标按钮补齐 aria-label；对比/因子池表格横向滚动适配；`JsonBlock` 增加一键复制；路由改为 React.lazy 按页拆包（主包由 >1 MB 降至约 389 kB）。
 - **容错**：新增 `components/ErrorBoundary.tsx` 捕获页面渲染异常并提供刷新/返回入口；所有操作失败统一 Toast 提示。
 - **测试**：前端新增 22 项测试（Toast、CommandPalette、ConfirmDialog、ErrorBoundary、JsonBlock、usePersistentState、AppShell、Data 拖拽上传、Settings 脏检查、Research 收藏预填、Expression 光标插入等），前端 89 项全部通过。
+
+
+### 18.10 源码审查修复：公网安全、回测严谨性与任务可靠性
+
+- **路径与信息安全**：`/api/pool/detail` 改为 `_resolve_pool_file` 白名单解析（仅 `OUT_DIR`/`DEMO_DIR` 内文件，支持相对标识与 `demo/` 前缀）；`/api/pool/list`、`/api/data/list`、`/api/system/status` 不再返回服务器绝对路径；训练 `data` 严格走 `resolve_data_path`（移除任意路径回退），`save_dir` 经 `_resolve_save_dir` 限制在 `out/` 内；`knowledge/import_pool` 复用同一白名单。
+- **密钥脱敏闭环**：训练任务参数在进入内存、持久化 JSON、`/api/train/status` 与列表响应前统一经 `redact_sensitive` 脱敏；`dry_run` 预览的环境变量经 `redact_env` 隐藏敏感值；重启恢复历史任务时同样清洗旧字段。
+- **访问控制前端闭环**：`api.ts` 新增 `getApiKey/setApiKey`（`sessionStorage`），所有请求（含上传、日志下载）自动携带 `X-API-Key`，401 给出明确提示；Settings 页新增「API 访问密钥（仅当前会话）」卡片支持填写与清除。
+- **回测严谨性**：抽出 `_causal_signal_position`，用 expanding/rolling 历史统计量替代全样本 z-score，新增 `signal_lag`（默认 1）、`z_mode`、`z_window` 参数并登记到 `BACKTEST_PARAMS`（前端自动渲染）；响应新增 `signal_meta` 声明口径。表达式评价新增 `ic_tstat`（Newey-West t 统计量）与 `ic_periods`，表达式页以指标卡展示。
+- **并发与稳定性**：新增 `COMPUTE_MAX_CONCURRENT`（运行时配置，环境变量 `ALPHAGEN_MAX_COMPUTE_CONCURRENCY` 可覆盖），表达式评价/回测经 `_compute_slot` 闸门保护，饱和返回 429；只读数据按 `(path, mtime, size, 窗口)` 做 4 项 LRU 缓存；`_run_task` 日志循环所有 dict 更新移入 `TASKS_LOCK`，`train_status/train_list` 在锁内生成脱敏深拷贝快照；错误 traceback 默认只写服务端日志（`ALPHAGEN_DEBUG=1` 才随响应返回）。
+- **配置与队列**：`config_store` 移至 `out/runtime_config.json`，`save_config` 与已保存值合并并原子替换，`validate_config` 增加列表非空、有限值与算子名单校验；`PersistentTaskQueue` 增加终态保留上限（默认 200，由 `QUEUE_MAX_HISTORY` 运行时配置维护，环境变量 `ALPHAGEN_QUEUE_MAX_HISTORY` 可覆盖）与磁盘清理，取消状态优先于错误状态，`analyze_strategy_returns` 支持 `cancel_check` 协作取消；`_queue_robustness_handler` 接入取消事件。
+- **前端细节**：挖掘页任务轮询与侧栏任务刷新增加 in-flight 防重入；错误详情不再标注「含 trace」；系统状态「仓库根目录」改为「项目目录」。
+- **测试**：新增 `tests/test_security_hardening.py` 11 项（路径白名单、绝对路径脱敏、密钥脱敏、训练目录限制、配置合并/原子写/非法算子、429 闸门、因果滞后与未来不变性、NW t 统计量、队列保留、协作取消），后端 411 项；前端新增 API Key 请求头/401 提示、设置页密钥卡片、表达式 NW t 统计量断言，前端 93 项（19 个测试文件）。

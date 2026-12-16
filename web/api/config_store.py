@@ -11,10 +11,16 @@ REWARD_PER_STEP / OPERATORS 等变量就都可以在前端设置。
 """
 import json
 import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Dict
 
-STORE_PATH = Path(__file__).resolve().parent / "runtime_config.json"
+from web.api.paths import OUT_DIR
+
+# 运行时配置属于数据而非源码：放在 out/ 下（已被 .gitignore 忽略），不污染工作区
+STORE_PATH = OUT_DIR / "runtime_config.json"
+_STORE_LOCK = threading.RLock()
 
 # 每个全局配置项：type / 默认值 / 环境变量名 / 前端展示元信息
 SCHEMA: Dict[str, Dict[str, Any]] = {
@@ -52,6 +58,17 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
                     "TSRank", "IdxMax", "IdxMin"],
         "env": "AG_OPERATORS", "desc": "启用算子集合（影响动作空间，重启训练生效）。全集44个默认全开（含 Alpha158 缺口算子）。",
     },
+    # ---- 重计算接口并发闸门（表达式评价 / 回测）----
+    "COMPUTE_MAX_CONCURRENT": {
+        "type": "int", "default": 2, "min": 1, "max": 16, "step": 1,
+        "env": "ALPHAGEN_MAX_COMPUTE_CONCURRENCY",
+        "desc": "表达式评价与回测接口的最大并发数，超出返回 429；部署级环境变量 ALPHAGEN_MAX_COMPUTE_CONCURRENCY 可覆盖。",
+    },
+    "QUEUE_MAX_HISTORY": {
+        "type": "int", "default": 200, "min": 1, "max": 100000, "step": 10,
+        "env": "ALPHAGEN_QUEUE_MAX_HISTORY",
+        "desc": "异步队列终态任务最多保留条数（超出清理最旧的 JSON）；重启服务后对新队列生效，部署级环境变量 ALPHAGEN_QUEUE_MAX_HISTORY 可覆盖。",
+    },
     # ---- 训练任务资源与历史保留策略（原从环境变量读取，现统一由前端维护）----
     "TASK_MAX_CONCURRENT": {
         "type": "int", "default": 1, "min": 1, "max": 16, "step": 1,
@@ -81,16 +98,30 @@ SCHEMA: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _read_saved() -> Dict[str, Any]:
+    """读取磁盘上的已保存配置（只含合法键与合法值，坏数据逐项忽略）。"""
+    if not STORE_PATH.exists():
+        return {}
+    try:
+        user = json.loads(STORE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(user, dict):
+        return {}
+    saved: Dict[str, Any] = {}
+    for key in SCHEMA:
+        if key not in user:
+            continue
+        try:
+            saved.update(validate_config({key: user[key]}))
+        except ValueError:
+            continue
+    return saved
+
+
 def load_config() -> Dict[str, Any]:
     data = {k: v["default"] for k, v in SCHEMA.items()}
-    if STORE_PATH.exists():
-        try:
-            user = json.loads(STORE_PATH.read_text(encoding="utf-8"))
-            for k, v in user.items():
-                if k in data:
-                    data[k] = v
-        except Exception:
-            pass
+    data.update(_read_saved())
     return data
 
 
@@ -123,8 +154,13 @@ def validate_config(data: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"{key} 需要列表")
             if ftype == "str_list":
                 items = [str(v) for v in value if str(v) != ""]
-                if key == "OPERATORS" and not items:
-                    raise ValueError("OPERATORS 至少保留一个算子")
+                if key == "OPERATORS":
+                    if not items:
+                        raise ValueError("OPERATORS 至少保留一个算子")
+                    unknown = sorted(set(items) - set(spec["default"]))
+                    if unknown:
+                        raise ValueError(f"OPERATORS 含未知算子: {', '.join(unknown[:5])}")
+                    items = list(dict.fromkeys(items))
                 clean[key] = items
             else:
                 items = []
@@ -132,9 +168,16 @@ def validate_config(data: Dict[str, Any]) -> Dict[str, Any]:
                     if isinstance(v, bool):
                         raise ValueError(f"{key} 列表元素需要数值")
                     try:
-                        items.append(int(v) if ftype == "int_list" else float(v))
+                        num = int(v) if ftype == "int_list" else float(v)
                     except (TypeError, ValueError):
                         raise ValueError(f"{key} 列表元素需要数值")
+                    if ftype == "float_list" and not (num == num and abs(num) != float("inf")):
+                        raise ValueError(f"{key} 列表元素需要有限数值")
+                    items.append(num)
+                if not items:
+                    raise ValueError(f"{key} 列表不能为空")
+                if key == "DELTA_TIMES" and any(n <= 0 for n in items):
+                    raise ValueError("DELTA_TIMES 元素必须为正整数")
                 clean[key] = items
         else:
             clean[key] = value
@@ -142,14 +185,28 @@ def validate_config(data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def save_config(data: Dict[str, Any]) -> Dict[str, Any]:
+    """校验后与已保存配置合并，并原子写盘（部分提交不会清空其他已保存项）。"""
     clean = validate_config(data)
-    STORE_PATH.write_text(json.dumps(clean, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _STORE_LOCK:
+        merged = _read_saved()
+        merged.update(clean)
+        STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STORE_PATH.with_name(f".{STORE_PATH.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, STORE_PATH)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return load_config()
 
 
 def reset_config() -> Dict[str, Any]:
-    if STORE_PATH.exists():
-        STORE_PATH.unlink()
+    with _STORE_LOCK:
+        if STORE_PATH.exists():
+            STORE_PATH.unlink()
     return load_config()
 
 

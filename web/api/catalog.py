@@ -392,13 +392,20 @@ METHODS: List[Dict[str, Any]] = [
 
 # ---------------------------------------------------------------------------
 # 3. 单标的择时回测参数（/api/backtest/run 真实消费的字段）
-# 说明：Web 回测是「单标的择时」引擎，只消费下面 4 个字段，不暴露任何
-#       无后端消费的假控件。（原实验性多股票回测脚本已在源码精简中删除。）
+# 说明：Web 回测是「单标的择时」引擎，下面每个字段都被 backtest_run 真实读取，
+#       不暴露任何无后端消费的假控件。（原实验性多股票回测脚本已在源码精简中删除。）
 # ---------------------------------------------------------------------------
 BACKTEST_PARAMS = [
     {"key": "open_cost", "label": "买入费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "开仓成本（按换手计入净收益）"},
     {"key": "close_cost", "label": "卖出费率", "type": "float", "default": 0.0015, "min": 0, "max": 0.05, "step": 0.0001, "desc": "平仓成本（按换手计入净收益）"},
-    {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：z-score 截断阈值，再经 tanh 映射为仓位"},
+    {"key": "z_clip", "label": "信号截断", "type": "float", "default": 3.0, "min": 1.0, "max": 6.0, "step": 0.5, "desc": "单标的择时：因果 z-score 截断阈值，再经 tanh 映射为仓位"},
+    {"key": "z_mode", "label": "信号标准化方式", "type": "select", "default": "expanding", "options": ["expanding", "rolling"],
+     "option_labels": {"expanding": "扩展窗口（仅用历史）", "rolling": "滚动窗口（仅用历史）"},
+     "desc": "只用截至当日的统计量做标准化，避免全样本均值/方差引入前视偏差"},
+    {"key": "z_window", "label": "滚动标准化窗口", "type": "int", "default": 60, "min": 5, "max": 500, "step": 5,
+     "showWhen": {"z_mode": ["rolling"]}, "desc": "rolling 模式下参考的历史交易日数"},
+    {"key": "signal_lag", "label": "信号滞后(交易日)", "type": "int", "default": 1, "min": 0, "max": 20, "step": 1,
+     "desc": "信号在观测日后第 N 个交易日才持仓（默认 1，避免收盘信号当日执行偏差；0=同日执行）"},
     {"key": "ann", "label": "年化交易日", "type": "int", "default": 252, "min": 52, "max": 365, "step": 1, "desc": "年化夏普/收益所用交易日数；加密可设 365"},
     {"key": "n_trials", "label": "多重检验次数", "type": "int", "default": 1, "min": 1, "max": 10000, "step": 1, "desc": "DSR 校正所用有效独立试验次数（尝试过的参数/策略数）"},
     {"key": "cost_model", "label": "交易成本模型", "type": "select", "default": "flat", "options": ["flat", "market"],

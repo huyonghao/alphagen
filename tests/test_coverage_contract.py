@@ -183,7 +183,8 @@ def test_backend_engine_variables_are_exposed_in_catalog():
 
     robust_keys = {p["key"] for p in CATALOG["robustness_params"]}
     sig = inspect.signature(analyze_strategy_returns)
-    missing_robust = sorted(set(sig.parameters) - {"returns"} - robust_keys)
+    # cancel_check 是内部取消钩子（队列基础设施），不是面向用户的算法参数
+    missing_robust = sorted(set(sig.parameters) - {"returns", "cancel_check"} - robust_keys)
     assert missing_robust == [], f"稳健性入口参数未在 catalog 暴露: {missing_robust}"
 
     calib_keys = {p["key"] for p in CATALOG["calibration_params"]}
@@ -196,6 +197,9 @@ def test_backtest_params_consumed_by_backend():
     from web.api import main as M
 
     src = inspect.getsource(M.backtest_run)
+    impl = getattr(M, "_run_backtest_impl", None)
+    if impl is not None:
+        src += inspect.getsource(impl)
     for p in CATALOG["backtest_params"]:
         key = p["key"]
         assert f'"{key}"' in src or f"'{key}'" in src, f"backtest_params.{key} 未被 backtest_run 消费"

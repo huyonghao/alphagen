@@ -66,18 +66,23 @@ export default function Mining() {
   React.useEffect(() => {
     if (!activeTask) return
     let stopped = false
-    const poll = () => api.trainStatus(activeTask).then((d) => {
-      if (stopped) return
-      setTaskDetail(d)
-      const prev = prevStatusRef.current
-      if (prev && (prev === "running" || prev === "queued") && !["running", "queued"].includes(d.status)) {
-        if (d.status === "done") toast.success("训练任务已完成", `${d.method_name || d.method || ""} · 可前往因子池查看产出`)
-        else if (d.status === "failed") toast.error("训练任务失败", d.error || "请查看日志")
-        else if (d.status === "stopped") toast.info("训练任务已停止")
-        refreshTasks()
-      }
-      prevStatusRef.current = d.status
-    }).catch(() => {})
+    let inFlight = false
+    const poll = () => {
+      if (inFlight) return
+      inFlight = true
+      api.trainStatus(activeTask).then((d) => {
+        if (stopped) return
+        setTaskDetail(d)
+        const prev = prevStatusRef.current
+        if (prev && (prev === "running" || prev === "queued") && !["running", "queued"].includes(d.status)) {
+          if (d.status === "done") toast.success("训练任务已完成", `${d.method_name || d.method || ""} · 可前往因子池查看产出`)
+          else if (d.status === "failed") toast.error("训练任务失败", d.error || "请查看日志")
+          else if (d.status === "stopped") toast.info("训练任务已停止")
+          refreshTasks()
+        }
+        prevStatusRef.current = d.status
+      }).catch(() => {}).finally(() => { inFlight = false })
+    }
     poll()
     const terminal = taskDetail && !["running", "queued"].includes(taskDetail.status)
     if (terminal) return () => { stopped = true }

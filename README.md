@@ -80,7 +80,7 @@ web\start.bat              # Windows
 | 因子知识库 | `single_asset/knowledge_base.py` | JSON 落盘；检索/去重/更新/删除/池导入/Markdown 导出 |
 | 异步队列 | `web/api/task_queue.py` | 优先级 + 有界 worker + 取消 + 持久化 + 重启中断标记 |
 | 实验追踪 | `single_asset/experiment_registry.py` | 各方法产出 `experiment.json`；参数/数据指纹；密钥字段自动脱敏 |
-| 回测成本模型 | `web/api/main.py` | `flat` 固定费率 / `market` 按市场规则逐日计费，返回 `cost_detail` |
+| 回测成本模型 | `web/api/main.py` | `flat` 固定费率 / `market` 按市场规则逐日计费，返回 `cost_detail`；信号因果标准化 + 可配置滞后 |
 
 ## Web API 摘要
 
@@ -97,9 +97,10 @@ web\start.bat              # Windows
 
 - **参数唯一真相源**：`web/api/catalog.py` 描述全部参数、算子、特征与预设，前端据此动态渲染表单（`components/ParamControls.tsx`），页面不硬编码默认值。
 - **全量暴露（最高优先级）**：后端所有参数、变量与输出都必须在前端可展示、可调、可维护；关键结果附完整 JSON 兜底。由 `tests/test_coverage_contract.py` 守护。
-- **运行时配置**：`web/api/config_store.py` 统一维护表达式常量与训练任务资源策略（并发/超时/日志上限/任务保留），`/api/config` 保存前做类型与范围校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖。
-- **密钥安全**：用户参数与密钥由前端随请求传入；后端不读环境变量取用户参数、不留隐藏默认值；实验清单自动脱敏密钥字段。
-- **回测口径**：单标的为信号 → z-score → tanh 仓位 → 双边成本 → 净值的简化回测，横截面为等权组合；`trade_metrics` 由 `single_asset/trade_metrics.py` 统一计算，无真实值时显示「—」不编造。
+- **运行时配置**：`web/api/config_store.py` 统一维护表达式常量、重计算并发与训练任务资源策略（重计算并发、队列保留、训练并发/超时/日志上限/任务保留），保存到 `out/runtime_config.json`（原子写、部分更新与既有值合并），`/api/config` 保存前做类型/范围/算子名单校验；部署级 `ALPHAGEN_*` 环境变量可显式覆盖。
+- **密钥与访问控制**：用户参数与密钥由前端随请求传入，后端不读环境变量取用户参数；实验清单、任务持久化与任务查询统一脱敏 `api_key/secret/password/token` 字段。设置 `ALPHAGEN_API_KEY` 环境变量后所有 `/api/*`（除 `/api/health`）要求 `X-API-Key` 或 Bearer；Settings 页可填写当前会话密钥（仅存 `sessionStorage`）。
+- **路径与并发安全**：数据、因子池、实验记录、训练输出目录均做目录白名单校验，接口不返回服务器绝对路径；表达式评价与回测受 `COMPUTE_MAX_CONCURRENT`（默认 2）闸门保护，饱和时返回 429。
+- **回测口径**：单标的为信号 → **因果**标准化（expanding/rolling 仅用历史统计量）→ 可选信号滞后（默认 1 日）→ tanh 仓位 → 双边成本 → 净值的简化回测；`signal_meta` 随响应返回口径声明；横截面为等权组合。`trade_metrics` 由 `single_asset/trade_metrics.py` 统一计算，无真实值时显示「—」不编造。
 
 ## 目录结构
 
@@ -128,8 +129,8 @@ Python 3.15+ 与最新版官方库：`torch 2.15`、`stable_baselines3/sb3-contr
 ## 测试
 
 ```bash
-PYTHONPATH=. python -m pytest tests/ -q      # 后端 400 项
-cd web/frontend && pnpm test                 # 前端 89 项（vitest）
+PYTHONPATH=. python -m pytest tests/ -q      # 后端 411 项
+cd web/frontend && pnpm test                 # 前端 93 项（vitest）
 cd web/frontend && pnpm run build            # 类型检查 + 构建
 ```
 

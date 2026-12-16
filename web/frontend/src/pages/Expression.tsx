@@ -315,10 +315,11 @@ export default function Expression() {
 
         {result && result.ok ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <MetricCard title="IC" value={result.ic} color="#2563eb" icon={TrendingUp} hint="因子与未来收益相关系数" />
               <MetricCard title="Rank IC" value={result.rank_ic} color="#7c3aed" icon={Activity} hint="秩相关，抗异常值" />
               <MetricCard title="ICIR" value={result.icir} color="#0891b2" icon={Sigma} hint="IC 均值/标准差" />
+              <MetricCard title="NW t 统计量" value={result.ic_tstat} color="#c2410c" icon={Activity} hint={`Newey-West 自相关修正（${result.ic_periods ?? "—"} 段）`} />
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" onClick={() => nav("/backtest", { state: { expression: expr } })}>
@@ -360,7 +361,7 @@ export default function Expression() {
             <Card>
               <CardHeader>
                 <CardTitle className="text-base">评估完整输出</CardTitle>
-                <CardDescription>包含后端返回的全部字段（IC / RankIC / ICIR / 因子统计 / 滚动序列）</CardDescription>
+                <CardDescription>包含后端返回的全部字段（IC / RankIC / ICIR / NW t 统计量 / 因子统计 / 滚动序列）</CardDescription>
               </CardHeader>
               <CardContent>
                 <JsonBlock value={result} title="展开 JSON" />
@@ -370,7 +371,7 @@ export default function Expression() {
         ) : result && !result.ok ? (
           <Card><CardContent className="space-y-2 pt-6">
             <div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div>
-            <JsonBlock value={result} title="错误详情 JSON（含 trace）" className="rounded-md bg-muted/30 p-2" />
+            <JsonBlock value={result} title="错误详情 JSON" className="rounded-md bg-muted/30 p-2" />
           </CardContent></Card>
         ) : (
           <Card>

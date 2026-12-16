@@ -1,10 +1,27 @@
 // 统一 API 客户端：相对路径走 Vite proxy（dev）或同源静态托管（prod）
 const BASE = ""
+const API_KEY_STORAGE = "alphagen.apiKey"
+
+export function getApiKey(): string {
+  try { return sessionStorage.getItem(API_KEY_STORAGE) || "" } catch { return "" }
+}
+
+export function setApiKey(key: string): void {
+  try {
+    if (key) sessionStorage.setItem(API_KEY_STORAGE, key)
+    else sessionStorage.removeItem(API_KEY_STORAGE)
+  } catch { /* ignore */ }
+}
+
+function authHeaders(): Record<string, string> {
+  const key = getApiKey()
+  return key ? { "X-API-Key": key } : {}
+}
 
 async function req<T = any>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options?.headers || {}) },
+    headers: { "Content-Type": "application/json", ...authHeaders(), ...(options?.headers || {}) },
   })
   if (!res.ok) {
     let msg = res.statusText
@@ -20,6 +37,8 @@ async function req<T = any>(path: string, options?: RequestInit): Promise<T> {
         report = d.report ?? null
       }
     } catch {}
+    if (res.status === 401 && msg === res.statusText) msg = "未授权：请在设置页填写 API Key"
+    if (res.status === 401 && typeof msg === "string" && !msg.includes("API Key")) msg = `${msg}（请在设置页填写 API Key）`
     const err: any = new Error(typeof msg === "string" ? msg : res.statusText)
     err.report = report
     err.status = res.status
@@ -58,7 +77,7 @@ export const api = {
   uploadData: async (file: File) => {
     const fd = new FormData()
     fd.append("file", file)
-    const res = await fetch(`${BASE}/api/data/upload`, { method: "POST", body: fd })
+    const res = await fetch(`${BASE}/api/data/upload`, { method: "POST", body: fd, headers: authHeaders() })
     if (!res.ok) {
       let msg = "上传失败", report: any = null
       try {
@@ -83,7 +102,7 @@ export const api = {
   trainStop: (id: string) => req(`/api/train/stop/${id}`, { method: "POST" }),
   // 完整日志下载：返回 text/plain，用 blob 触发浏览器保存（不复用 req 的 JSON 解析）
   trainLog: async (id: string): Promise<string> => {
-    const res = await fetch(`${BASE}/api/train/log/${encodeURIComponent(id)}`)
+    const res = await fetch(`${BASE}/api/train/log/${encodeURIComponent(id)}`, { headers: authHeaders() })
     if (!res.ok) throw new Error(`日志下载失败: HTTP ${res.status}`)
     return res.text()
   },

@@ -36,6 +36,7 @@ describe("Expression 页面", () => {
     ;(api.parse as any).mockResolvedValue({ ok: true, expression: "Close" })
     ;(api.evaluate as any).mockResolvedValue({
       ok: true, expression: "Close", n_days: 120, ic: 0.08, rank_ic: 0.11, icir: 0.45,
+      ic_tstat: 2.37, ic_periods: 6,
       ic_series: [0.05, 0.09], factor_min: 1.0, factor_max: 2.0, factor_mean: 1.5,
     })
   })
@@ -55,6 +56,8 @@ describe("Expression 页面", () => {
     })))
     await waitFor(() => expect(screen.getByText("评估完整输出")).toBeInTheDocument())
     expect(screen.getByText("0.11")).toBeInTheDocument()
+    expect(screen.getByText("NW t 统计量")).toBeInTheDocument()
+    expect(screen.getByText("2.37")).toBeInTheDocument()
   })
 
   it("算子支持搜索，并在光标位置插入表达式", async () => {

@@ -43,11 +43,13 @@ class PersistentTaskQueue:
         *,
         max_workers: int = 2,
         max_size: int = 100,
+        max_history: int = 200,
         handlers: Optional[Dict[str, Callable[..., Any]]] = None,
     ):
         self.store_dir = Path(store_dir)
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self.max_size = max(1, int(max_size))
+        self.max_history = max(1, int(max_history))
         self._handlers: Dict[str, Callable[..., Any]] = dict(handlers or {})
         self._lock = threading.RLock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
@@ -86,6 +88,25 @@ class PersistentTaskQueue:
                 job["finished_at"] = _now()
                 self._persist(job)
             self._jobs[job["id"]] = job
+        self._prune_history()
+
+    def _prune_history(self) -> None:
+        """只保留最近 max_history 条终态任务，清理对应 JSON，避免内存/磁盘无限增长。"""
+        terminal = {"succeeded", "failed", "cancelled", "interrupted"}
+        with self._lock:
+            finished = [
+                j for j in self._jobs.values() if j.get("status") in terminal
+            ]
+            if len(finished) <= self.max_history:
+                return
+            finished.sort(key=lambda j: j.get("finished_at") or j.get("created_at") or "")
+            for job in finished[: len(finished) - self.max_history]:
+                job_id = job.get("id")
+                self._jobs.pop(job_id, None)
+                try:
+                    self._job_path(str(job_id)).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     # -------------------------------------------------------------- handlers
     def register(self, job_type: str, handler: Callable[..., Any]) -> None:
@@ -166,11 +187,11 @@ class PersistentTaskQueue:
             with self._lock:
                 job = self._jobs.get(job_id)
                 if job is not None:
-                    if error is not None:
+                    if cancel_event.is_set():
+                        job["status"] = "cancelled"
+                    elif error is not None:
                         job["status"] = "failed"
                         job["error"] = error
-                    elif cancel_event.is_set():
-                        job["status"] = "cancelled"
                     else:
                         job["status"] = "succeeded"
                         job["result"] = result
@@ -179,6 +200,7 @@ class PersistentTaskQueue:
                     self._persist(job)
                 self._cancel_events.pop(job_id, None)
             self._queue.task_done()
+            self._prune_history()
 
     # ---------------------------------------------------------------- queries
     def get(self, job_id: str) -> Optional[Dict[str, Any]]:

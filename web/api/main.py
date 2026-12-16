@@ -15,6 +15,8 @@ import subprocess
 import threading
 import traceback
 import signal
+from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict, List
@@ -47,7 +49,7 @@ from web.api.training import (
     _prune_task_history, _resolve_single_data, _resolve_split,
     _restore_tasks, _run_task, _single_asset_args, _start_task_thread,
     _task_limits, _task_log_limit_bytes, _task_retention_limits,
-    _terminate_process_tree,
+    _terminate_process_tree, redact_env, redact_sensitive,
 )
 
 # 启动时把已保存的全局配置注入环境变量，使主进程内 import 的 alphagen.config 也读到最新值
@@ -161,6 +163,181 @@ def _fmt_num(x, nd=4):
         return None
 
 
+def _causal_signal_position(sig, *, z_mode: str = "expanding", z_window: int = 60,
+                            z_clip: float = 3.0, signal_lag: int = 1):
+    """把原始因子信号转成因果、可滞后的仓位序列。
+
+    - 标准化只用截至当日的统计量（expanding 或 rolling 窗口），绝不使用未来样本；
+    - 可选 signal_lag 把仓位后移 N 个交易日，避免用当日收盘信号同日成交；
+    - 输出范围 [-1, 1]，前 min_periods 个样本 / 非法值为 0 仓位。
+    """
+    import numpy as np
+
+    if z_mode not in ("expanding", "rolling"):
+        raise ValueError(f"未知 z_mode: {z_mode}（可选 expanding / rolling）")
+    if z_window < 5:
+        raise ValueError("z_window 至少为 5")
+    if signal_lag < 0 or signal_lag > 20:
+        raise ValueError("signal_lag 必须在 0~20 之间")
+    arr = np.asarray(sig, dtype=float).reshape(-1)
+    n = arr.size
+    if n == 0:
+        return arr.copy()
+    min_periods = min(20, max(2, n))
+    finite = np.isfinite(arr)
+    vals = np.where(finite, arr, 0.0)
+    if z_mode == "rolling":
+        import pandas as _pd
+        series = _pd.Series(np.where(finite, arr, np.nan))
+        mean = series.rolling(z_window, min_periods=min_periods).mean().to_numpy()
+        std = series.rolling(z_window, min_periods=min_periods).std(ddof=0).to_numpy()
+        cnt = series.rolling(z_window, min_periods=1).count().to_numpy()
+    else:
+        cnt = np.cumsum(finite.astype(float))
+        safe_cnt = np.maximum(cnt, 1.0)
+        mean = np.cumsum(vals) / safe_cnt
+        var = np.cumsum(vals * vals) / safe_cnt - mean * mean
+        std = np.sqrt(np.maximum(var, 0.0))
+    z = np.zeros_like(arr, dtype=float)
+    ready = finite & (cnt >= min_periods) & (std > 1e-12)
+    z[ready] = (arr[ready] - mean[ready]) / (std[ready] + 1e-12)
+    pos_raw = np.nan_to_num(np.tanh(np.clip(z, -z_clip, z_clip)))
+    if signal_lag > 0:
+        return np.concatenate([np.zeros(min(signal_lag, n)), pos_raw[:max(0, n - signal_lag)]])
+    return pos_raw
+
+
+def _debug_errors() -> bool:
+    return str(os.getenv("ALPHAGEN_DEBUG", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+# ---- 重计算并发闸门：防止公网并发压垮 CPU/内存 ----
+_COMPUTE_LOCK = threading.Lock()
+_COMPUTE_ACTIVE = 0
+
+
+def _compute_limit() -> int:
+    raw = os.getenv("ALPHAGEN_MAX_COMPUTE_CONCURRENCY")
+    if raw is None or str(raw).strip() == "":
+        try:
+            raw = config_store.load_config().get("COMPUTE_MAX_CONCURRENT", 2)
+        except Exception:  # noqa: BLE001
+            raw = 2
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return 2
+
+
+@contextmanager
+def _compute_slot():
+    """占用一个重计算名额；超过上限快速返回 429，避免请求堆积。"""
+    global _COMPUTE_ACTIVE
+    with _COMPUTE_LOCK:
+        limit = _compute_limit()
+        if _COMPUTE_ACTIVE >= limit:
+            raise HTTPException(429, {
+                "detail": "计算资源繁忙，请稍后重试",
+                "active": _COMPUTE_ACTIVE,
+                "max_concurrent": limit,
+            })
+        _COMPUTE_ACTIVE += 1
+    try:
+        yield
+    finally:
+        with _COMPUTE_LOCK:
+            _COMPUTE_ACTIVE = max(0, _COMPUTE_ACTIVE - 1)
+
+
+_COMPUTE_ACTIVE  # noqa: B018 - 暴露给测试/诊断
+
+
+def _compute_active_count() -> int:
+    with _COMPUTE_LOCK:
+        return _COMPUTE_ACTIVE
+
+
+# ---- 只读数据缓存：按文件 mtime/size 缓存解析后的张量，避免重复解析 ----
+_DATA_CACHE: "OrderedDict[tuple, Any]" = OrderedDict()
+_DATA_CACHE_LOCK = threading.Lock()
+_DATA_CACHE_MAX = 4
+
+
+def _load_single_data_cached(path: Path, max_backtrack_days: int, max_future_days: int):
+    from single_asset.data import load_data
+
+    try:
+        stat = path.stat()
+        fingerprint = (str(path), stat.st_mtime_ns, stat.st_size,
+                       int(max_backtrack_days), int(max_future_days))
+    except OSError:
+        return load_data(str(path), max_backtrack_days=max_backtrack_days,
+                         max_future_days=max_future_days, device="cpu")
+    with _DATA_CACHE_LOCK:
+        if fingerprint in _DATA_CACHE:
+            _DATA_CACHE.move_to_end(fingerprint)
+            return _DATA_CACHE[fingerprint]
+    import torch
+    data = load_data(str(path), max_backtrack_days=max_backtrack_days,
+                     max_future_days=max_future_days, device=torch.device("cpu"))
+    with _DATA_CACHE_LOCK:
+        _DATA_CACHE[fingerprint] = data
+        _DATA_CACHE.move_to_end(fingerprint)
+        while len(_DATA_CACHE) > _DATA_CACHE_MAX:
+            _DATA_CACHE.popitem(last=False)
+    return data
+
+
+def _task_snapshot(task: Dict[str, Any]) -> Dict[str, Any]:
+    """在锁内生成任务的脱敏深拷贝，避免并发序列化读到半更新字典。"""
+    import copy
+    snap = copy.deepcopy(task)
+    if isinstance(snap.get("params"), dict):
+        snap["params"] = redact_sensitive(snap["params"])
+    return snap
+
+
+def _pool_roots() -> List[Path]:
+    return [Path(OUT_DIR).resolve(), Path(DEMO_DIR).resolve()]
+
+
+def _resolve_pool_file(raw: str) -> Path:
+    """把前端传入的因子池标识解析为磁盘路径，只允许 OUT_DIR / DEMO_DIR 内的文件。"""
+    if not raw or not str(raw).strip():
+        raise HTTPException(400, "缺少因子池路径")
+    text = str(raw).strip()
+    if text.startswith("demo/"):
+        roots = [Path(DEMO_DIR).resolve(), Path(OUT_DIR).resolve()]
+        text = text[len("demo/"):]
+        candidates = [roots[0] / text, roots[1] / text]
+    else:
+        roots = _pool_roots()
+        req = Path(text)
+        candidates = [req] if req.is_absolute() else [r / req for r in roots]
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+        except (FileNotFoundError, OSError):
+            continue
+        if not resolved.is_file():
+            continue
+        if any(resolved == root or root in resolved.parents for root in roots):
+            return resolved
+    raise HTTPException(404, "因子池文件不存在或在允许目录之外")
+
+
+def _pool_logical_id(path: Path) -> str:
+    """对外只暴露相对标识，不泄漏服务器绝对路径。"""
+    resolved = path.resolve()
+    out_root = Path(OUT_DIR).resolve()
+    demo_root = Path(DEMO_DIR).resolve()
+    if resolved == out_root or out_root in resolved.parents:
+        return resolved.relative_to(out_root).as_posix()
+    if resolved == demo_root or demo_root in resolved.parents:
+        return "demo/" + resolved.relative_to(demo_root).as_posix()
+    return path.name
+
+
 # ===========================================================================
 # 1. 元数据 / 系统
 # ===========================================================================
@@ -205,7 +382,7 @@ def system_status():
         "gpu_available": gpu,
         "device": device,
         "python": sys.version.split()[0],
-        "repo_root": str(REPO_ROOT),
+        "repo_root": REPO_ROOT.name,
         "stats": {"saved_pools": n_pools, "tasks": n_tasks},
     }
 
@@ -254,17 +431,19 @@ def parse_expression(req: ParseRequest):
 @app.post("/api/expression/evaluate")
 def evaluate_expression(req: EvaluateRequest):
     """解析表达式 → 计算时序 IC / RankIC / ICIR / IC 序列。"""
+    with _compute_slot():
+        return _evaluate_expression_impl(req)
+
+
+def _evaluate_expression_impl(req: EvaluateRequest):
     try:
-        import torch
-        from single_asset.data import load_data
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
         from alphagen.data.feature_type import FeatureType
 
         path = _resolve_data_path(req.data)
-        data_all = load_data(str(path), max_backtrack_days=req.max_backtrack_days,
-                             max_future_days=max(30, req.target_horizon + 5),
-                             device=torch.device("cpu"))
+        data_all = _load_single_data_cached(path, req.max_backtrack_days,
+                                            max(30, req.target_horizon + 5))
         dates = data_all.dates
         end_idx = int(dates.searchsorted(req.train_end, side="right")) if req.train_end else data_all.n_days
         # 目标是未来 target_horizon 日收益；purge 训练尾部，防止标签跨过 train_end。
@@ -284,6 +463,7 @@ def evaluate_expression(req: EvaluateRequest):
         ric = calc.calc_single_rIC_ret(e)
         icir = calc.calc_icir(e, period=req.ic_period)
         ic_series = calc.calc_ic_series(e, period=req.ic_period)
+        ic_tstat = calc.calc_newey_west_tstat(e, period=req.ic_period)
         vals = calc.evaluate_alpha(e)
 
         #  downsamples IC 序列用于前端画图
@@ -297,13 +477,22 @@ def evaluate_expression(req: EvaluateRequest):
             "ic": _fmt_num(ic),
             "rank_ic": _fmt_num(ric),
             "icir": _fmt_num(icir),
+            "ic_tstat": _fmt_num(ic_tstat),
+            "ic_periods": int(len(ic_series)),
             "ic_series": [_fmt_num(float(x), 5) for x in s],
             "factor_min": _fmt_num(float(vals.min()), 5),
             "factor_max": _fmt_num(float(vals.max()), 5),
             "factor_mean": _fmt_num(float(vals.mean()), 5),
         }
+    except HTTPException:
+        raise
     except Exception as ex:
-        return {"ok": False, "error": f"{type(ex).__name__}: {ex}", "trace": traceback.format_exc()[-800:]}
+        detail = traceback.format_exc()
+        print(f"[evaluate] {detail}")
+        payload = {"ok": False, "error": f"{type(ex).__name__}: {ex}"}
+        if _debug_errors():
+            payload["trace"] = detail[-800:]
+        return payload
 
 
 # ===========================================================================
@@ -319,7 +508,7 @@ def data_list():
                     "name": p.name,
                     "source": label,
                     "size_kb": round(p.stat().st_size / 1024, 1),
-                    "path": str(p),
+                    "path": p.name,
                     "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
                 })
     return {"items": items}
@@ -514,23 +703,23 @@ def data_preview(name: str = "", rows: int = 30):
 @app.post("/api/train/start")
 def train_start(req: TrainRequest):
     cmd = _build_command(req.method, req.params)
+    env_overrides = _param_env(req.method, req.params)
     if req.dry_run:
-        env_overrides = _param_env(req.method, req.params)
         return {"ok": True, "dry_run": True, "command": " ".join(cmd),
-                "env": env_overrides}
+                "env": redact_env(env_overrides)}
     task_id = datetime.now().strftime("%Y%m%d%H%M%S") + "_" + uuid.uuid4().hex[:6]
     task = {
         "id": task_id,
         "method": req.method,
         "method_name": next((m["name"] for m in CATALOG["methods"] if m["key"] == req.method), req.method),
-        "params": req.params,
+        # 内存与接口中同样不保留明文密钥；真实密钥只进入子进程环境变量
+        "params": redact_sensitive(req.params),
         "command": " ".join(cmd),
         "status": "queued",
         "progress": 0.0,
         "log": [],
         "created_at": datetime.now().isoformat(),
     }
-    env_overrides = _param_env(req.method, req.params)
     max_concurrent, timeout_seconds = _task_limits()
     task["resource_limits"] = {"max_concurrent_tasks": max_concurrent, "timeout_seconds": timeout_seconds}
     with TASKS_LOCK:
@@ -564,7 +753,7 @@ def train_list(
         )
         total = len(items)
         page = items[offset:offset + limit]
-        summaries = [{k: v for k, v in task.items() if k not in {"log", "log_entries"}}
+        summaries = [{k: v for k, v in _task_snapshot(task).items() if k not in {"log", "log_entries"}}
                      for task in page]
     return {
         "items": summaries,
@@ -577,10 +766,11 @@ def train_list(
 
 @app.get("/api/train/status/{task_id}")
 def train_status(task_id: str):
-    task = TASKS.get(task_id)
-    if not task:
-        raise HTTPException(404, "任务不存在")
-    return task
+    with TASKS_LOCK:
+        task = TASKS.get(task_id)
+        if not task:
+            raise HTTPException(404, "任务不存在")
+        return _task_snapshot(task)
 
 
 @app.get("/api/train/log/{task_id}")
@@ -699,7 +889,7 @@ def pool_list():
                     best_ic = d.get("best_ic_ret")
                     kind = "pool"
                 items.append({
-                    "path": str(p),
+                    "path": _pool_logical_id(p),
                     "name": p.name,
                     "size": size,
                     "best_ic": _fmt_num(best_ic),
@@ -716,7 +906,7 @@ def pool_list():
     if not items:
         demo = _ensure_demo_pool()
         items.append({
-            "path": str(demo), "name": demo.name, "size": 5,
+            "path": _pool_logical_id(demo), "name": demo.name, "size": 5,
             "best_ic": 0.1432, "modified": datetime.now().isoformat(), "demo": True,
             "kind": "pool", "method": "demo", "metric_label": "IC",
             "total_return": 0.1842, "max_drawdown": -0.0831,  # 示例值，随 demo 池配套
@@ -726,11 +916,9 @@ def pool_list():
 
 @app.get("/api/pool/detail")
 def pool_detail(path: str):
-    p = Path(path)
-    if not p.exists():
-        raise HTTPException(404, "因子池文件不存在")
+    p = _resolve_pool_file(path)
     try:
-        d = json.loads(p.read_text())
+        d = json.loads(p.read_text(encoding="utf-8"))
     except Exception as ex:
         raise HTTPException(400, f"读取失败: {ex}")
     exprs = d.get("exprs", [])
@@ -835,21 +1023,24 @@ def _ensure_demo_pool() -> Path:
 @app.post("/api/backtest/run")
 def backtest_run(req: BacktestRequest):
     """
-    单标的简化回测（择时）：信号 = 表达式值 → 标准化 → 持仓权重。
+    单标的简化回测（择时）：信号 = 表达式值 → 因果标准化 → 持仓权重。
     返回净值曲线与风险指标。
     """
+    with _compute_slot():
+        return _run_backtest_impl(req)
+
+
+def _run_backtest_impl(req: BacktestRequest):
     tracer = StageTracer()
     try:
         import numpy as np
-        import torch
-        from single_asset.data import load_data
         from single_asset.calculator import TimeSeriesAlphaCalculator
         from alphagen.data.expression import Feature, Ref
         from alphagen.data.feature_type import FeatureType
 
         path = _resolve_data_path(req.data)
         tracer.mark("resolve_data", f"data={req.data or 'demo'}")
-        data = load_data(str(path), max_backtrack_days=60, max_future_days=30, device=torch.device("cpu"))
+        data = _load_single_data_cached(path, 60, 30)
         tracer.mark("load_data", f"n_days={data.n_days} n_stocks={data.n_stocks}")
         close_f = Feature(FeatureType.CLOSE)
         target = Ref(close_f, -1) / close_f - 1.0
@@ -868,13 +1059,17 @@ def backtest_run(req: BacktestRequest):
         ret = target.evaluate(data).detach().cpu().numpy().reshape(-1)
         n = min(len(sig), len(ret))
         sig, ret = sig[:n], ret[:n]
-        # 信号→仓位：z-score 截断到 [-z_clip,z_clip]，tanh 映射为 [-1,1]
+        # 信号→仓位：只用截至当日的统计量做因果标准化（避免全样本均值/方差引入前视），
+        # 再截断到 [-z_clip,z_clip] 并 tanh 映射为 [-1,1]；可配置信号滞后防止同日执行偏差。
         z_clip = float(req.params.get("z_clip", 3.0))
-        s = (sig - np.nanmean(sig)) / (np.nanstd(sig) + 1e-9)
-        pos = np.tanh(np.clip(s, -z_clip, z_clip))
-        pos = np.nan_to_num(pos)
+        z_mode = str(req.params.get("z_mode", "expanding") or "expanding").lower()
+        z_window = int(req.params.get("z_window", 60) or 60)
+        signal_lag = max(0, int(req.params.get("signal_lag", 1) or 0))
+        pos = _causal_signal_position(sig, z_mode=z_mode, z_window=z_window,
+                                      z_clip=z_clip, signal_lag=signal_lag)
         ret = np.nan_to_num(ret)
-        tracer.mark("signal_to_position", f"z_clip={z_clip} n={n}")
+        tracer.mark("signal_to_position",
+                    f"z_clip={z_clip} z_mode={z_mode} z_window={z_window} lag={signal_lag} n={n}")
 
         open_cost = float(req.params.get("open_cost", 0.0015))
         close_cost = float(req.params.get("close_cost", 0.0015))
@@ -979,10 +1174,21 @@ def backtest_run(req: BacktestRequest):
             "trace": trace,
             "robustness": robustness,
             "cost_detail": cost_detail,
+            "signal_meta": {
+                "z_mode": z_mode, "z_window": z_window, "z_clip": z_clip,
+                "signal_lag": signal_lag, "causal": True,
+            },
         }
+    except HTTPException:
+        raise
     except Exception as ex:
-        return {"ok": False, "error": f"{type(ex).__name__}: {ex}",
-                "trace": traceback.format_exc()[-800:], "logs": [f"[ERROR] {ex}"]}
+        detail = traceback.format_exc()
+        print(f"[backtest] {detail}")
+        payload = {"ok": False, "error": f"{type(ex).__name__}: {ex}",
+                   "logs": [f"[ERROR] {ex}"]}
+        if _debug_errors():
+            payload["trace"] = detail[-800:]
+        return payload
 
 
 # ===========================================================================
@@ -1329,8 +1535,9 @@ def knowledge_import_pool(req: KnowledgeImportPoolRequest):
     from single_asset.knowledge_base import KnowledgeBaseError
     pool = dict(req.pool or {})
     if not pool and req.path:
-        candidate = (OUT_DIR / Path(req.path).name).resolve()
-        if not str(candidate).startswith(str(OUT_DIR.resolve())) or not candidate.exists():
+        try:
+            candidate = _resolve_pool_file(req.path)
+        except HTTPException:
             raise HTTPException(404, "因子池文件不存在")
         try:
             pool = json.loads(candidate.read_text(encoding="utf-8"))
@@ -1368,19 +1575,34 @@ def _queue_backtest_handler(payload: Dict[str, Any], cancel_event):
     return result
 
 
-def _queue_robustness_handler(payload: Dict[str, Any]):
+def _queue_robustness_handler(payload: Dict[str, Any], cancel_event=None):
     from single_asset.robustness import analyze_strategy_returns
+    cancel_check = cancel_event.is_set if cancel_event is not None else None
     return {"ok": True, "result": analyze_strategy_returns(
         payload.get("returns", []),
         n_trials=payload.get("n_trials"),
         annualization=int(payload.get("annualization", 252)),
         n_splits=int(payload.get("n_splits", 8)),
         max_combinations=int(payload.get("max_combinations", 2000)),
+        cancel_check=cancel_check,
     )}
 
 
 def _queue_export_handler(payload: Dict[str, Any]):
     return {"ok": True, "markdown": _knowledge_base().export_markdown()}
+
+
+def _queue_max_history() -> int:
+    raw = os.getenv("ALPHAGEN_QUEUE_MAX_HISTORY")
+    if raw is None or str(raw).strip() == "":
+        try:
+            raw = config_store.load_config().get("QUEUE_MAX_HISTORY", 200)
+        except Exception:  # noqa: BLE001
+            raw = 200
+    try:
+        return max(1, int(raw))
+    except (TypeError, ValueError):
+        return 200
 
 
 def _get_queue() -> PersistentTaskQueue:
@@ -1389,6 +1611,7 @@ def _get_queue() -> PersistentTaskQueue:
         if _QUEUE is None:
             _QUEUE = PersistentTaskQueue(
                 QUEUE_DIR, max_workers=2, max_size=100,
+                max_history=_queue_max_history(),
                 handlers={
                     "backtest": _queue_backtest_handler,
                     "robustness": _queue_robustness_handler,
