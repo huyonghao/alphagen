@@ -105,7 +105,7 @@ export default function Compare() {
           <CardTitle className="text-base">方法特性矩阵</CardTitle>
           <CardDescription>速度、数据依赖、适用面与三类对比指标（IC 恒定信号者为「—」，收益/回撤为示意）</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-auto">
           <Table>
             <TableHeader><TableRow>
               <TableHead>方法</TableHead><TableHead>类别</TableHead><TableHead>速度</TableHead><TableHead>单标的</TableHead><TableHead>横截面</TableHead>

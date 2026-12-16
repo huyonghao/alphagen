@@ -150,6 +150,7 @@ describe("Research 页面", () => {
     fireEvent.mouseDown(screen.getByText("因子知识库"))
     fireEvent.click(screen.getByText("因子知识库"))
     await waitFor(() => expect(screen.getByText("新增因子条目")).toBeInTheDocument())
+    expect((screen.getByText("加入知识库").closest("button") as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(screen.getByPlaceholderText("因子名称"), { target: { value: "动量" } })
     fireEvent.change(screen.getByPlaceholderText(/^表达式/), { target: { value: "$close" } })
     fireEvent.click(screen.getByText("加入知识库"))

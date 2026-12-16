@@ -188,7 +188,10 @@ export default function Backtest() {
             </Card>
           </>
         ) : result && !result.ok ? (
-          <Card><CardContent className="pt-6"><div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div></CardContent></Card>
+          <Card><CardContent className="space-y-2 pt-6">
+            <div className="rounded-md bg-red-50 p-3 text-xs text-red-700">{result.error}</div>
+            <JsonBlock value={result} title="错误详情 JSON" />
+          </CardContent></Card>
         ) : (
           <Card>
             <CardContent className="flex flex-col items-center justify-center py-32 text-center">

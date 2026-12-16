@@ -224,6 +224,11 @@ export default function Research() {
   }
 
   const submitKnowledge = async () => {
+    if (!kbForm.name.trim() || !kbForm.expression.trim()) {
+      setError("请填写因子名称与表达式")
+      toast.error("请填写因子名称与表达式")
+      return
+    }
     const payload: any = {
       name: kbForm.name,
       expression: kbForm.expression,
@@ -586,7 +591,7 @@ export default function Research() {
                 </div>
                 <Input className="h-8 text-xs" placeholder="说明（可选）" value={kbForm.description} onChange={(e) => setKbForm({ ...kbForm, description: e.target.value })} />
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" onClick={() => run(submitKnowledge)}>{editingId ? "更新条目" : "加入知识库"}</Button>
+                  <Button size="sm" disabled={!kbForm.name.trim() || !kbForm.expression.trim()} onClick={() => run(submitKnowledge)}>{editingId ? "更新条目" : "加入知识库"}</Button>
                   {editingId && (
                     <Button size="sm" variant="outline" onClick={() => {
                       setEditingId(null)

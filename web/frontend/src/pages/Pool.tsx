@@ -5,6 +5,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table"
 import { api } from "@/lib/api"
 import { JsonBlock } from "@/components/ParamControls"
@@ -20,6 +21,7 @@ export default function Pool() {
   const [loading, setLoading] = React.useState(false)
   const [listLoading, setListLoading] = React.useState(true)
   const [listError, setListError] = React.useState("")
+  const [poolQuery, setPoolQuery] = React.useState("")
 
   const load = React.useCallback(() => {
     setListLoading(true)
@@ -96,6 +98,15 @@ export default function Pool() {
             <Button variant="ghost" size="icon" onClick={load} aria-label="刷新因子池列表" title="刷新"><RefreshCw className="h-4 w-4" /></Button>
           </CardHeader>
           <CardContent>
+            <div className="relative mb-2">
+              <Input
+                className="h-8 text-xs"
+                placeholder="按文件名筛选因子池…"
+                aria-label="筛选因子池"
+                value={poolQuery}
+                onChange={(e) => setPoolQuery(e.target.value)}
+              />
+            </div>
             <div className="space-y-1.5">
               {listLoading && pools.length === 0 && (
                 <div className="space-y-1.5">
@@ -117,7 +128,7 @@ export default function Pool() {
                   <Button size="sm" className="mt-3" onClick={() => nav("/mining")}>去因子挖掘</Button>
                 </div>
               )}
-              {pools.map((p) => (
+              {pools.filter((p) => !poolQuery.trim() || p.name.toLowerCase().includes(poolQuery.trim().toLowerCase())).map((p) => (
                 <button key={p.path} onClick={() => setSelected(p.path)} className={`flex w-full items-center gap-2 rounded-md border p-2.5 text-left hover:bg-muted/50 ${selected === p.path ? "border-primary/40 bg-primary/5" : ""}`}>
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-mono text-[11px] font-medium">{p.name}</p>
@@ -138,6 +149,16 @@ export default function Pool() {
         </Card>
 
         <div className="space-y-4 lg:col-span-9">
+          {!selected && !listLoading && (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-16 text-center">
+                <Layers3 className="h-10 w-10 text-muted-foreground" />
+                <p className="mt-3 text-sm font-medium">暂无可查看的因子池</p>
+                <p className="mt-1 text-xs text-muted-foreground">运行一次因子挖掘或基线任务后，产物会出现在这里</p>
+                <Button size="sm" className="mt-4" onClick={() => nav("/mining")}>去因子挖掘</Button>
+              </CardContent>
+            </Card>
+          )}
           {detail?.trade_metrics && (
             <Card>
               <CardHeader>
@@ -174,28 +195,54 @@ export default function Pool() {
             </CardHeader>
             <CardContent>
               {loading ? (
-                <div className="py-10 text-center text-sm text-muted-foreground">加载中…</div>
+                <div className="space-y-2">
+                  {Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="h-9 animate-pulse rounded border bg-muted/40" />
+                  ))}
+                </div>
+              ) : (detail?.rows || []).length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">该因子池暂无明细行</p>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-12">#</TableHead>
-                      <TableHead>{detail?.method === "naive" ? "指标" : detail?.kind === "baseline" ? "特征" : "表达式"}</TableHead>
-                      <TableHead className="text-right">{detail?.method === "naive" ? "数值" : "权重"}</TableHead>
-                      <TableHead className="text-right">IC</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(detail?.rows || []).map((r: any) => (
-                      <TableRow key={r.index}>
-                        <TableCell className="font-mono text-xs text-muted-foreground">{r.index}</TableCell>
-                        <TableCell><code className="text-xs">{r.expr}</code></TableCell>
-                        <TableCell className={`text-right font-mono text-xs ${pnlColorClass(r.weight)}`}>{r.weight}</TableCell>
-                        <TableCell className="text-right font-mono text-xs">{r.ic}</TableCell>
+                <div className="overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-12">#</TableHead>
+                        <TableHead>{detail?.method === "naive" ? "指标" : detail?.kind === "baseline" ? "特征" : "表达式"}</TableHead>
+                        <TableHead className="text-right">{detail?.method === "naive" ? "数值" : "权重"}</TableHead>
+                        <TableHead className="text-right">IC</TableHead>
+                        {detail?.kind !== "baseline" && detail?.method !== "naive" && <TableHead className="w-28 text-right">操作</TableHead>}
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {(detail?.rows || []).map((r: any) => (
+                        <TableRow key={r.index}>
+                          <TableCell className="font-mono text-xs text-muted-foreground">{r.index}</TableCell>
+                          <TableCell><code className="text-xs">{r.expr}</code></TableCell>
+                          <TableCell className={`text-right font-mono text-xs ${pnlColorClass(r.weight)}`}>{r.weight}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">{r.ic}</TableCell>
+                          {detail?.kind !== "baseline" && detail?.method !== "naive" && (
+                            <TableCell className="text-right">
+                              <div className="flex justify-end gap-1">
+                                <Button
+                                  size="sm" variant="ghost" className="h-7 px-2 text-[11px]"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(r.expr)
+                                    toast.success("表达式已复制", r.expr)
+                                  }}
+                                >复制</Button>
+                                <Button
+                                  size="sm" variant="ghost" className="h-7 px-2 text-[11px]"
+                                  onClick={() => nav("/backtest", { state: { expression: r.expr } })}
+                                >回测</Button>
+                              </div>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
               )}
             </CardContent>
           </Card>

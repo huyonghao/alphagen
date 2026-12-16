@@ -2,7 +2,7 @@ import * as React from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import {
   Braces, Play, Check, X, Loader2, Copy, Wand2, Info,
-  TrendingUp, Activity, Sigma,
+  TrendingUp, Activity, Sigma, Search,
 } from "lucide-react"
 import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card"
@@ -40,6 +40,9 @@ export default function Expression() {
   const [result, setResult] = React.useState<any>(null)
   const [evaluating, setEvaluating] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
+  const [opQuery, setOpQuery] = React.useState("")
+  const [featQuery, setFeatQuery] = React.useState("")
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null)
 
   React.useEffect(() => {
     api.catalog().then((c) => {
@@ -54,8 +57,26 @@ export default function Expression() {
     api.dataList().then((d) => setDataFiles((d.items || []).map((i: any) => i.name))).catch(() => {})
   }, [])
 
+  // 在光标处插入算子/字段，自动补齐必要的空格并保持光标位置
   function insertToken(t: string) {
-    setExpr((e) => e + (e.trim() ? " " : "") + t)
+    const el = textareaRef.current
+    const e = expr
+    const start = el?.selectionStart ?? e.length
+    const end = el?.selectionEnd ?? e.length
+    const before = e.slice(0, start)
+    const after = e.slice(end)
+    const lead = before.length > 0 && !/[\s(,]$/.test(before) ? " " : ""
+    const tail = after.length > 0 && !/^[\s),]/.test(after) ? " " : ""
+    const insertion = lead + t + tail
+    const next = before + insertion + after
+    const caret = before.length + insertion.length
+    setExpr(next)
+    setParseState(null)
+    window.requestAnimationFrame(() => {
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(caret, caret)
+    })
   }
 
   // 支持从命令面板 / 其它页面带入表达式或追加算子、字段
@@ -132,31 +153,61 @@ export default function Expression() {
               </TabsList>
 
               <TabsContent value="operators" className="mt-3">
-                <ScrollArea className="h-[420px] pr-2">
+                <div className="relative mb-2">
+                  <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    className="h-8 pl-7 text-xs"
+                    placeholder="搜索算子名称或说明…"
+                    aria-label="搜索算子"
+                    value={opQuery}
+                    onChange={(e) => setOpQuery(e.target.value)}
+                  />
+                </div>
+                <ScrollArea className="h-[380px] pr-2">
                   <div className="space-y-1">
-                    {catalog?.operators.map((op) => (
+                    {catalog?.operators
+                      .filter((op) => !opQuery.trim() || `${op.name} ${op.desc} ${OP_LABELS[op.kind] || ""}`.toLowerCase().includes(opQuery.trim().toLowerCase()))
+                      .map((op) => (
                       <button
                         key={op.name}
                         onClick={() => insertToken(op.name)}
-                        className="flex w-full items-center gap-2 rounded-md border p-2 text-left hover:bg-muted/60"
+                        title={op.desc}
+                        className="flex w-full items-start gap-2 rounded-md border p-2 text-left hover:bg-muted/60"
                       >
-                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: OP_COLORS[op.kind] }} />
-                        <span className="font-mono text-xs font-semibold">{op.name}</span>
+                        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: OP_COLORS[op.kind] }} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-mono text-xs font-semibold">{op.name}</span>
+                          {op.desc && <span className="block truncate text-[10px] text-muted-foreground">{op.desc}</span>}
+                        </span>
                         <Badge variant="outline" className="ml-auto shrink-0 text-[9px]">{OP_LABELS[op.kind]}·{op.arity}</Badge>
-                        <span className="sr-only">{op.desc}</span>
                       </button>
                     ))}
+                    {(catalog?.operators || []).filter((op) => !opQuery.trim() || `${op.name} ${op.desc}`.toLowerCase().includes(opQuery.trim().toLowerCase())).length === 0 && (
+                      <p className="py-6 text-center text-[11px] text-muted-foreground">没有匹配的算子</p>
+                    )}
                   </div>
                 </ScrollArea>
-                <p className="mt-2 text-[10px] text-muted-foreground">注：当前 44 个算子已全部默认启用，均可直接点击插入；颜色区分算子类别（一元 / 二元 / 滚动 / 双序列滚动）。</p>
+                <p className="mt-2 text-[10px] text-muted-foreground">点击算子插入到表达式光标处；颜色区分算子类别（一元 / 二元 / 滚动 / 双序列滚动）。</p>
               </TabsContent>
 
               <TabsContent value="features" className="mt-3">
+                <div className="relative mb-2">
+                  <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    className="h-8 pl-7 text-xs"
+                    placeholder="搜索字段…"
+                    aria-label="搜索字段"
+                    value={featQuery}
+                    onChange={(e) => setFeatQuery(e.target.value)}
+                  />
+                </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {catalog?.features.map((f) => (
-                    <button key={f.key} onClick={() => insertToken(f.name)} className="flex items-center gap-2 rounded-md border p-2 text-left hover:bg-muted/60">
+                  {catalog?.features
+                    .filter((f) => !featQuery.trim() || `${f.name} ${f.desc}`.toLowerCase().includes(featQuery.trim().toLowerCase()))
+                    .map((f) => (
+                    <button key={f.key} onClick={() => insertToken(f.name)} title={f.desc} className="flex items-center gap-2 rounded-md border p-2 text-left hover:bg-muted/60">
                       <span className="font-mono text-xs font-semibold">{f.name}</span>
-                      <span className="ml-auto text-[10px] text-muted-foreground">{f.desc}</span>
+                      <span className="ml-auto truncate text-[10px] text-muted-foreground">{f.desc}</span>
                     </button>
                   ))}
                 </div>
@@ -202,6 +253,7 @@ export default function Expression() {
           </CardHeader>
           <CardContent className="space-y-3">
             <Textarea
+              ref={textareaRef}
               value={expr}
               onChange={(e) => { setExpr(e.target.value); setParseState(null) }}
               onKeyDown={(e) => {

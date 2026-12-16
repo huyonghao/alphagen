@@ -56,4 +56,30 @@ describe("Expression 页面", () => {
     await waitFor(() => expect(screen.getByText("评估完整输出")).toBeInTheDocument())
     expect(screen.getByText("0.11")).toBeInTheDocument()
   })
+
+  it("算子支持搜索，并在光标位置插入表达式", async () => {
+    ;(api.catalog as any).mockResolvedValue({
+      ...mockCatalog,
+      operators: [
+        { name: "TsMean", arity: 2, kind: "rolling", desc: "滚动均值", enabled: true },
+        { name: "Rank", arity: 1, kind: "unary", desc: "横截面排名", enabled: true },
+      ],
+      features: [{ name: "$close", key: "close", desc: "收盘价" }],
+    })
+    render(<MemoryRouter><Expression /></MemoryRouter>)
+    await waitFor(() => expect(screen.getByText("TsMean")).toBeInTheDocument())
+    expect(screen.getByText("滚动均值")).toBeInTheDocument()
+
+    const search = screen.getByLabelText("搜索算子")
+    fireEvent.change(search, { target: { value: "排名" } })
+    expect(screen.queryByText("TsMean")).toBeNull()
+    expect(screen.getByText("Rank")).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: "滚动" } })
+
+    const textarea = screen.getByLabelText("Alpha 表达式") as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: "Add($close,$open)" } })
+    textarea.setSelectionRange(16, 16)
+    fireEvent.click(screen.getByText("TsMean"))
+    expect(textarea.value).toBe("Add($close,$open TsMean)")
+  })
 })

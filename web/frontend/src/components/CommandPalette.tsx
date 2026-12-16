@@ -165,7 +165,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
           <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:block">ESC</kbd>
         </div>
         <div ref={listRef} className="max-h-[360px] overflow-y-auto p-2" role="listbox" aria-label="搜索结果">
-          {grouped(groups, active, choose)}
+          {grouped(groups, active, choose, setActive)}
           {filtered.length === 0 && (
             <div className="py-10 text-center text-xs text-muted-foreground">
               没有匹配「{query}」的结果
@@ -181,7 +181,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   )
 }
 
-function grouped(groups: [string, { entry: Entry; idx: number }[]][], active: number, choose: (e: Entry) => void) {
+function grouped(groups: [string, { entry: Entry; idx: number }[]][], active: number, choose: (e: Entry) => void, setActive: (i: number) => void) {
   return groups.map(([group, list]) => (
     <div key={group} className="mb-1">
       <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{group}</div>
@@ -194,7 +194,7 @@ function grouped(groups: [string, { entry: Entry; idx: number }[]][], active: nu
             role="option"
             aria-selected={idx === active}
             data-idx={idx}
-            onMouseEnter={() => { /* 保持键盘选择 */ }}
+            onMouseEnter={() => setActive(idx)}
             onClick={() => choose(entry)}
             className={cn(
               "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
